@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from cryptography.fernet import Fernet
 import database
 import flight_integration
+import seat_reminders
 import sso
 import requests
 import dateutil.parser
@@ -245,22 +246,17 @@ def migrate_flight_aeroapi_jobs():
         print(f"migrate_flight_aeroapi_jobs error: {e}")
 
 def migrate_flight_integration_tables():
-    """Create the integration tables (refs, events, cancelled archive) if missing.
-
-    The DDL lives in one place, migrations/20261026_flight_integration.sql, which is
-    also what an operator applies by hand; every statement is CREATE TABLE IF NOT EXISTS.
-    """
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'migrations', '20261026_flight_integration.sql')
+    """Apply the idempotent CREATE TABLE migrations used by integrations."""
+    directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'migrations')
     try:
-        with open(path, encoding='utf-8') as fh:
-            sql = '\n'.join(line for line in fh.read().splitlines() if not line.strip().startswith('--'))
-        raw_conn = database._raw_connect()
-        cur = raw_conn.cursor()
-        for statement in (part.strip() for part in sql.split(';')):
-            if statement:
-                cur.execute(statement)
-        raw_conn.commit()
-        raw_conn.close()
+        with database._raw_connect() as raw_conn, raw_conn.cursor() as cur:
+            for filename in ('20261026_flight_integration.sql', '20261208_flight_seat_reminders.sql'):
+                with open(os.path.join(directory, filename), encoding='utf-8') as fh:
+                    sql = '\n'.join(line for line in fh.read().splitlines() if not line.strip().startswith('--'))
+                for statement in (part.strip() for part in sql.split(';')):
+                    if statement:
+                        cur.execute(statement)
+            raw_conn.commit()
     except Exception as e:
         print(f"migrate_flight_integration_tables error: {e}")
 
@@ -399,6 +395,9 @@ def register():
 @app.route('/login', methods=('GET', 'POST'))
 @limiter.limit("10 per minute")
 def login():
+    next_path = request.args.get('next', '')
+    if not re.fullmatch(r'/flights/[1-9][0-9]*/seat', next_path):
+        next_path = url_for('index')
     if request.method == 'POST':
         username = request.form['username'].lower()
         password = request.form['password']
@@ -423,13 +422,13 @@ def login():
             # But wait, index page might not show flash? Let's assume templates support it (we will add it).
             # Let's add it.
             flash('Login successful!', 'success')
-            return redirect(url_for('index'))
+            return redirect(next_path)
 
         flash(error, 'error')
 
     sso_login = None
     if SSO_CONFIG:
-        sso_login = {'url': sso.login_url(SSO_CONFIG, url_for('index', _external=True)), 'name': SSO_CONFIG['provider_name']}
+        sso_login = {'url': sso.login_url(SSO_CONFIG, request.host_url.rstrip('/') + next_path), 'name': SSO_CONFIG['provider_name']}
     return render_template('login.html', sso_login=sso_login)
 
 @app.route('/api/profile/update', methods=['POST'])
@@ -523,6 +522,37 @@ def index():
         'username': g.user['username']
     }
     return render_template('index.html', user=user_info)
+
+@app.route('/flights/<int:flight_id>/seat', methods=['GET', 'POST'])
+def edit_flight_seat(flight_id):
+    if g.user is None:
+        return redirect(url_for('login', next=url_for('edit_flight_seat', flight_id=flight_id)))
+    user_id = g.user['id']
+    conn = database.get_db()
+    row = conn.execute("""
+        SELECT flight_number, date, seat_number, seat_type FROM flights WHERE id = ? AND user_id = ?
+    """, (flight_id, user_id)).fetchone()
+    if row is None:
+        return render_template('error.html', reason='Flight not found.'), 404
+
+    number, date, seat_number, seat_type = row
+    choices = list(seat_reminders.SEAT_TYPES)
+    if seat_type and seat_type not in choices:
+        choices.append(seat_type)
+    error = None
+    if request.method == 'POST':
+        seat_number = request.form.get('seat_number', '').strip()
+        seat_type = request.form.get('seat_type', '').strip()
+        if len(seat_number) > 20 or (seat_type and seat_type not in choices):
+            error = 'Enter a seat number up to 20 characters and choose a seat type.'
+        else:
+            conn.execute("UPDATE flights SET seat_number = ?, seat_type = ? WHERE id = ? AND user_id = ?",
+                         (seat_number or None, seat_type or None, flight_id, user_id))
+            conn.commit()
+            flash('Seat details saved.', 'success')
+            return redirect(url_for('edit_flight_seat', flight_id=flight_id), code=303)
+    return render_template('flight_seat.html', number=number, date=date, seat_number=seat_number,
+                           seat_type=seat_type, choices=choices, error=error), 400 if error else 200
 
 @app.route('/api/health')
 @limiter.exempt
@@ -965,6 +995,35 @@ def list_internal_flight_events():
         return safe_jsonify_error(e)
     finally:
         conn.rollback()
+
+@app.route('/api/internal/flight-seat-reminders', methods=['GET'])
+@limiter.exempt
+def list_internal_flight_seat_reminders():
+    conn = database.get_db()
+    user_id, error = _internal_request_user(conn)
+    if error:
+        return error
+    return jsonify({'reminders': seat_reminders.due_reminders(conn, user_id, datetime.now(pytz.utc))})
+
+@app.route('/api/internal/flight-seat-reminders/<int:flight_id>/sent', methods=['POST'])
+@csrf.exempt
+@limiter.exempt
+def acknowledge_internal_flight_seat_reminder(flight_id):
+    conn = database.get_db()
+    user_id, error = _internal_request_user(conn)
+    if error:
+        return error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Expected a reminder object'}), 400
+    date, number, phase = (data.get(key) for key in ('date', 'flight_number', 'phase'))
+    if (phase not in seat_reminders.PHASES or not isinstance(date, str)
+            or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date)
+            or not isinstance(number, str) or not 1 <= len(number) <= 30):
+        return jsonify({'error': 'Invalid reminder identity'}), 400
+    seat_reminders.mark_sent(conn, user_id, flight_id, date, number, phase)
+    conn.commit()
+    return jsonify({'ok': True})
 
 # --- Helper Functions ---
 def query_db(query, args=(), one=False):
