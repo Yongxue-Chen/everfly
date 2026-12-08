@@ -1003,7 +1003,9 @@ def list_internal_flight_seat_reminders():
     user_id, error = _internal_request_user(conn)
     if error:
         return error
-    return jsonify({'reminders': seat_reminders.due_reminders(conn, user_id, datetime.now(pytz.utc))})
+    reminders = seat_reminders.due_reminders(conn, user_id, datetime.now(pytz.utc),
+                                             include_departure=request.args.get('include_departure') == '1')
+    return jsonify({'reminders': reminders})
 
 @app.route('/api/internal/flight-seat-reminders/<int:flight_id>/sent', methods=['POST'])
 @csrf.exempt

@@ -14,7 +14,8 @@ class SeatReminderTests(unittest.TestCase):
                 id INTEGER, user_id INTEGER, date TEXT, flight_number TEXT,
                 std TEXT, dep_time_scheduled TEXT, atd TEXT, dep_time_actual TEXT,
                 ata TEXT, arr_time_actual TEXT, origin_airport_id INTEGER, dest_airport_id INTEGER,
-                seat_number TEXT, seat_type TEXT
+                seat_number TEXT, seat_type TEXT, sta TEXT, arr_time_scheduled TEXT,
+                origin_terminal TEXT, dest_terminal TEXT
             );
             CREATE TABLE airports (id INTEGER, user_id INTEGER, timezone TEXT, iata_code TEXT);
             CREATE TABLE flight_seat_reminders (
@@ -23,12 +24,30 @@ class SeatReminderTests(unittest.TestCase):
             INSERT INTO airports VALUES (1, 7, 'Asia/Tokyo', 'HND'), (2, 7, 'Europe/London', 'LHR');
             INSERT INTO flights VALUES (
                 42, 7, '2026-12-22', 'XX12', '2026-12-22 00:30:00', NULL, NULL, NULL,
-                NULL, NULL, 1, 2, '12A', ''
+                NULL, NULL, 1, 2, '12A', '', '2026-12-22 06:15:00', NULL, 'T3', 'T5'
             );
         """)
 
-    def due_at(self, utc_time):
-        return due_reminders(self.conn, 7, datetime.fromisoformat(utc_time).replace(tzinfo=timezone.utc))
+    def due_at(self, utc_time, include_departure=False):
+        now = datetime.fromisoformat(utc_time).replace(tzinfo=timezone.utc)
+        return due_reminders(self.conn, 7, now, include_departure=include_departure)
+
+    def test_departure_notice_is_due_three_hours_before_even_with_complete_seat(self):
+        self.conn.execute("UPDATE flights SET seat_type = 'Window'")
+        self.assertEqual([], self.due_at('2026-12-21T12:29:59', include_departure=True))
+        self.assertEqual([], self.due_at('2026-12-21T12:30:00'))
+        [reminder] = self.due_at('2026-12-21T12:30:00', include_departure=True)
+        self.assertEqual('flight_departure', reminder['phase'])
+        self.assertEqual('2026-12-22 00:30', reminder['departure_local'])
+        self.assertEqual('2026-12-22 06:15', reminder['arrival_local'])
+        self.assertEqual(('T3', 'T5'), (reminder['origin_terminal'], reminder['dest_terminal']))
+        self.assertEqual([], self.due_at('2026-12-21T14:30:00', include_departure=True))
+
+    def test_departure_notice_deduplicates_and_keeps_the_seat_reminder(self):
+        self.conn.execute("INSERT INTO flight_seat_reminders VALUES (7, 42, '2026-12-22', 'XX12', 'flight_departure')")
+        self.assertEqual([], self.due_at('2026-12-21T12:35:00', include_departure=True))
+        [reminder] = self.due_at('2026-12-21T14:30:00', include_departure=True)
+        self.assertEqual('pre_departure', reminder['phase'])
 
     def test_departure_uses_one_hour_window_and_origin_time_zone(self):
         self.assertEqual([], self.due_at('2026-12-21T14:29:59'))
