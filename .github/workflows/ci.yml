@@ -46,13 +46,13 @@ jobs:
       - name: Report resolved versions
         run: pip freeze
 
-      # The suite is stdlib unittest and needs no MySQL. The two secrets below
-      # are throwaway values that only satisfy app.py's import-time checks.
+      # Generate a throwaway key to satisfy app.py's import-time checks.
       - name: Run tests
         env:
           FLASK_SECRET_KEY: ci-not-a-real-secret
-          MASTER_SECRET_KEY: yQfOtmNHMhk_0T_Bq0ZyJPBC5nTrwT4GrIaeAt1CexM=
-        run: python -m unittest discover -s tests -v
+        run: |
+          export MASTER_SECRET_KEY="$(python3 -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
+          python -m unittest discover -s tests -v
 
       - name: Test location statistics interactions
         run: node tests/test_airport_stats_modal.js
@@ -90,8 +90,8 @@ jobs:
       - name: Smoke test the container
         env:
           FLASK_SECRET_KEY: ci-not-a-real-secret
-          MASTER_SECRET_KEY: yQfOtmNHMhk_0T_Bq0ZyJPBC5nTrwT4GrIaeAt1CexM=
         run: |
+          export MASTER_SECRET_KEY="$(python3 -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
           docker run -d --name everfly-ci -p 5000:5000 \
             -e FLASK_SECRET_KEY="$FLASK_SECRET_KEY" \
             -e MASTER_SECRET_KEY="$MASTER_SECRET_KEY" \
