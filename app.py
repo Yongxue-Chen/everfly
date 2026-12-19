@@ -687,6 +687,13 @@ def _normalize_internal_flight_payload(data):
         terminal = flight_integration.normalize_terminal(data.get(key))
         if terminal:
             payload[field] = terminal
+    for key, field in (('seatNumber', 'seat_number'), ('previousSeatNumber', 'previous_seat_number')):
+        value = data.get(key)
+        if value is not None:
+            seat = value.strip().upper() if isinstance(value, str) else ''
+            if not re.fullmatch(r'[0-9]{1,3}[A-Z]', seat):
+                return None, key + ' must be a row number followed by a seat letter'
+            payload[field] = seat
     source, error = _normalize_external_source(data.get('source'))
     if error:
         return None, error
@@ -753,6 +760,7 @@ def create_internal_flight_record(conn, payload, username):
         (user_id, payload['date'], payload['flight_number']),
     )
     flight_id = cur.lastrowid
+    _apply_internal_flight_seat(conn, user_id, flight_id, payload)
     replace_flight_codeshares(conn, user_id, flight_id, payload.get('aliases', []))
     try:
         schedule_flight_aeroapi_jobs(conn, user_id, flight_id)
@@ -848,6 +856,10 @@ def _internal_flight_view(conn, user_id, flight_id):
     if flight is None:
         flight = flight_integration.cancelled_snapshot(conn, user_id, flight_id)
     if flight is not None:
+        row = conn.execute('SELECT seat_number FROM flights WHERE id = ? AND user_id = ?',
+                           (flight_id, user_id)).fetchone()
+        if row:
+            flight['seat_number'] = row[0]
         flight['refs'] = flight_integration.refs_for_flight(conn, user_id, flight_id)
     return flight
 
@@ -888,6 +900,19 @@ def lookup_internal_flight():
     finally:
         conn.rollback()
 
+def _apply_internal_flight_seat(conn, user_id, flight_id, payload):
+    seat = payload.get('seat_number')
+    if not seat:
+        return False
+    updated = conn.execute(
+        """UPDATE flights SET seat_number = ? WHERE id = ? AND user_id = ?
+           AND (NULLIF(TRIM(seat_number), '') IS NULL OR UPPER(TRIM(seat_number)) = ?)
+           AND COALESCE(UPPER(TRIM(seat_number)), '') <> ?""",
+        (seat, flight_id, user_id, payload.get('previous_seat_number'), seat),
+    )
+    return updated.rowcount > 0
+
+
 @app.route('/api/internal/flights/<int:flight_id>', methods=['PATCH'])
 @csrf.exempt
 @limiter.exempt
@@ -914,17 +939,20 @@ def update_internal_flight(flight_id):
             'date': data.get('date') or before['date'],
             'originTerminal': data.get('originTerminal'),
             'destinationTerminal': data.get('destinationTerminal'),
+            'seatNumber': data.get('seatNumber'),
+            'previousSeatNumber': data.get('previousSeatNumber'),
         })
         if error:
             return jsonify({'ok': False, 'error': error}), 400
         if payload['flight_number'] == before['flight_number'] and payload['date'] == before['date']:
-            # Same flight: only fill terminals the booking states and the flight lacks.
-            if flight_integration.apply_source_terminals(conn, user_id, flight_id, payload.get('origin_terminal'), payload.get('dest_terminal')):
+            terminal_changed = flight_integration.apply_source_terminals(
+                conn, user_id, flight_id, payload.get('origin_terminal'), payload.get('dest_terminal'))
+            seat_changed = _apply_internal_flight_seat(conn, user_id, flight_id, payload)
+            if terminal_changed:
                 flight_integration.record_change(conn, user_id, flight_id, before, 'updated')
-                conn.commit()
-                return jsonify({'ok': True, 'changed': True, 'flight': _internal_flight_view(conn, user_id, flight_id)})
             conn.commit()
-            return jsonify({'ok': True, 'changed': False, 'flight': _internal_flight_view(conn, user_id, flight_id)})
+            return jsonify({'ok': True, 'changed': terminal_changed or seat_changed,
+                            'flight': _internal_flight_view(conn, user_id, flight_id)})
         # Times and terminals belonged to the old flight.
         conn.execute(
             """UPDATE flights SET date = ?, flight_number = ?, std = NULL, sta = NULL, atd = NULL, ata = NULL,
@@ -935,6 +963,7 @@ def update_internal_flight(flight_id):
         )
         flight_integration.apply_source_terminals(conn, user_id, flight_id, payload.get('origin_terminal'), payload.get('dest_terminal'))
         conn.execute("DELETE FROM flight_aeroapi_jobs WHERE flight_id = ? AND user_id = ?", (flight_id, user_id))
+        _apply_internal_flight_seat(conn, user_id, flight_id, payload)
         schedule_flight_aeroapi_jobs(conn, user_id, flight_id)
         flight_integration.record_change(conn, user_id, flight_id, before, 'changed')
         conn.commit()

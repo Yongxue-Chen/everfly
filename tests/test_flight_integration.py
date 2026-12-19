@@ -25,7 +25,7 @@ CREATE TABLE flights (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INT, date TE
   airline_id INT, aircraft_model_id INT, origin_airport_id INT, dest_airport_id INT,
   dep_time_scheduled TEXT, arr_time_scheduled TEXT, dep_time_actual TEXT, arr_time_actual TEXT,
   std TEXT, sta TEXT, atd TEXT, ata TEXT, origin_terminal TEXT, dest_terminal TEXT, registration TEXT,
-  duration_scheduled INT, duration_actual INT, distance INT);
+  duration_scheduled INT, duration_actual INT, distance INT, seat_number TEXT);
 CREATE TABLE flight_aliases (id INTEGER PRIMARY KEY, user_id INT, flight_id INT, flight_number TEXT,
   alias_type TEXT, airline_id INT, is_booked_number INT, source TEXT);
 CREATE TABLE flight_aeroapi_jobs (id INTEGER PRIMARY KEY, user_id INT, flight_id INT, job_type TEXT);
@@ -255,6 +255,20 @@ class InternalIntegrationApiTest(unittest.TestCase):
         moved = self.client.patch(f'/api/internal/flights/{fid}', json={'date': '2099-12-22', 'originTerminal': 'T3'}, headers=self.auth).get_json()
         self.assertTrue(moved['changed'])
         self.assertEqual(row(), ('T3', None), 'terminals of the old flight are cleared')
+
+    def test_seat_sync_is_idempotent_and_preserves_a_different_seat(self):
+        fid = self.create(seatNumber='48h').get_json()['flight']['id']
+        url = f'/api/internal/flights/{fid}'
+        replay = self.client.patch(url, json={'seatNumber': '48H'}, headers=self.auth).get_json()
+        self.assertFalse(replay['changed'])
+        self.assertEqual(replay['flight']['seat_number'], '48H')
+        conflicting = self.client.patch(url, json={'seatNumber': '49A'}, headers=self.auth).get_json()
+        self.assertFalse(conflicting['changed'])
+        self.assertEqual(conflicting['flight']['seat_number'], '48H')
+        updated = self.client.patch(url, json={'seatNumber': '49A', 'previousSeatNumber': '48H'},
+                                    headers=self.auth).get_json()
+        self.assertTrue(updated['changed'])
+        self.assertEqual(updated['flight']['seat_number'], '49A')
 
     def test_cancel_archives_and_is_idempotent(self):
         fid = self.create().get_json()['flight']['id']
