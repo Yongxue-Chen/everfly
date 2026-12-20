@@ -12,17 +12,25 @@
         .seat-form label { display: block; margin-top: 16px; }
         .seat-form :is(input, select) { display: block; width: 100%; margin: 6px 0 16px; font-size: 1rem; }
         .seat-form .btn { margin-right: 8px; margin-top: 8px; }
+        .seat-banner { border-radius: 10px; padding: 14px 16px; font-size: 1.05rem; font-weight: 600; }
+        .seat-banner-success { background: #e6f4ea; color: #137333; border: 1px solid #34a853; }
+        .seat-banner-error { background: #fce8e6; color: #a50e0e; border: 1px solid #d93025; }
+        .seat-form button[disabled] { opacity: 0.6; }
     </style>
 </head>
 <body class="seat-page">
     <main class="seat-form">
         <h1>Seat details</h1>
         <p>{{ number }} · {{ date }}</p>
+        {% if saved %}
+        <p class="seat-banner seat-banner-success" role="status">✓ Seat details saved{% if seat_number %} — {{ seat_number }}{% if seat_type %} · {{ seat_type }}{% endif %}{% endif %}</p>
+        {% else %}
         {% for message in get_flashed_messages(category_filter=['success']) %}
-        <p role="status">{{ message }}</p>
+        <p class="seat-banner seat-banner-success" role="status">✓ {{ message }}</p>
         {% endfor %}
-        {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-        <form method="post">
+        {% endif %}
+        {% if error %}<p class="seat-banner seat-banner-error" role="alert">{{ error }}</p>{% endif %}
+        <form method="post" id="seat-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label for="seat-number">Seat number</label>
             <input id="seat-number" name="seat_number" value="{{ seat_number or '' }}" maxlength="20" placeholder="12A" autocapitalize="characters">
@@ -33,9 +41,16 @@
                 <option value="{{ choice }}"{% if choice == seat_type %} selected{% endif %}>{{ choice }}</option>
                 {% endfor %}
             </select>
-            <button class="btn btn-primary" type="submit">Save</button>
+            <button class="btn btn-primary" type="submit" id="seat-save">Save</button>
             <a class="btn btn-secondary" href="{{ url_for('index') }}">Back to everfly</a>
         </form>
     </main>
+    <script>
+        document.getElementById('seat-form').addEventListener('submit', function () {
+            var button = document.getElementById('seat-save');
+            button.disabled = true;
+            button.textContent = 'Saving…';
+        });
+    </script>
 </body>
 </html>

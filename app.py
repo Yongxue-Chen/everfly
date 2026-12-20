@@ -550,9 +550,13 @@ def edit_flight_seat(flight_id):
                          (seat_number or None, seat_type or None, flight_id, user_id))
             conn.commit()
             flash('Seat details saved.', 'success')
-            return redirect(url_for('edit_flight_seat', flight_id=flight_id), code=303)
+            # Carry the confirmation in the URL as well as the session flash:
+            # in-app browsers (e.g. Telegram) may drop the flash cookie on
+            # redirect, which made a successful save look like no reaction.
+            return redirect(url_for('edit_flight_seat', flight_id=flight_id, saved=1), code=303)
     return render_template('flight_seat.html', number=number, date=date, seat_number=seat_number,
-                           seat_type=seat_type, choices=choices, error=error), 400 if error else 200
+                           seat_type=seat_type, choices=choices, error=error,
+                           saved=request.args.get('saved') == '1'), 400 if error else 200
 
 @app.route('/api/health')
 @limiter.exempt
