@@ -99,7 +99,7 @@ const DATASETS = {
             { key: 'tags_config', label: 'Config Options' }
         ],
         fields: [
-            { key: 'manufacturer', label: 'Manufacturer', type: 'select', options: ['Boeing', 'Airbus'] },
+            { key: 'manufacturer', label: 'Manufacturer', type: 'select', options: ['Boeing', 'Airbus', 'Embraer'] },
             { key: 'model', label: 'Model', type: 'text' },
             { key: 'series', label: 'Series', type: 'text' },
             { key: 'subtype', label: 'Subtype', type: 'text' },
