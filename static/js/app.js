@@ -1,5 +1,6 @@
 
 // --- Constants & Config ---
+const phoneLayout = window.matchMedia('(max-width: 768px)');
 const API_BASE = '/api';
 
 const ALLIANCE_LABELS = Object.freeze({
@@ -1475,7 +1476,7 @@ const PATH_TO_VIEW = {
 };
 
 function navigateTo(viewName, updateHistory = true) {
-    // Update State
+    if (updateHistory) window.scrollTo(0, 0);
     State.currentView = viewName;
 
     // Update URL if needed
@@ -1800,6 +1801,7 @@ function setLibraryLoading(loading) {
     const status = document.getElementById('dataset-results-status');
     if (table) table.setAttribute('aria-busy', String(loading));
     if (toolbar) toolbar.classList.toggle('is-loading', loading);
+    document.querySelector('.dataset-content').inert = loading;
     if (loading && status) status.textContent = 'Loading records…';
 }
 
@@ -1818,18 +1820,57 @@ function updateLibraryControlLabels(datasetKey) {
     search.placeholder = placeholders[datasetKey] || 'Search records';
 }
 
+let libraryRequest = 0;
+const librarySorts = new Map();
+
+function toggleLibraryFilters(open) {
+    const button = document.getElementById('dataset-filter-toggle');
+    const expanded = open ?? button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(expanded));
+    document.getElementById('dataset-filters-bar').classList.toggle('expanded', expanded);
+}
+
+function renderLibrarySort(config) {
+    const select = document.getElementById('dataset-sort');
+    select.replaceChildren(new Option('Default order', ''));
+    for (const {key, label} of config.columns) {
+        const numeric = key === 'lat' || key === 'lon';
+        select.add(new Option(label + (numeric ? ' · Low to high' : ' · A–Z'), key + ':asc'));
+        select.add(new Option(label + (numeric ? ' · High to low' : ' · Z–A'), key + ':desc'));
+    }
+    select.value = State.sort.key ? State.sort.key + ':' + State.sort.dir : '';
+}
+
+function setLibrarySort(value) {
+    const [key, dir] = value.split(':');
+    State.sort = { key: key || null, dir: dir || 'asc' };
+    librarySorts.set(State.currentDataset, State.sort);
+    document.getElementById('dataset-sort').value = value;
+    renderDatasetTable(DATASETS[State.currentDataset], State.cache[State.currentDataset] || []);
+}
+
 async function loadDataset(datasetKey, { resetControls = null } = {}) {
     if (datasetKey === 'aircraft') datasetKey = 'aircraft_models';
     const switchingDataset = State.currentDataset !== datasetKey;
     State.currentDataset = datasetKey;
     const config = DATASETS[datasetKey];
     if (!config) return;
+    const request = ++libraryRequest;
     const shouldReset = resetControls ?? switchingDataset;
+    if (shouldReset) {
+        State.filter = '';
+        State.sort = librarySorts.get(datasetKey) || { key: null, dir: 'asc' };
+        State.libraryFilters = {};
+        document.getElementById('dataset-search').value = '';
+        toggleLibraryFilters(false);
+    }
+    renderLibrarySort(config);
     setLibraryLoading(true);
     updateLibraryControlLabels(datasetKey);
     try {
         const data = await API.get(config.endpoint);
         if (!Array.isArray(data)) throw new Error(data?.error || `${config.label} could not be loaded.`);
+        if (request !== libraryRequest) return;
         State.cache[datasetKey] = data;
 
         if (datasetKey === 'airports') {
@@ -1840,28 +1881,23 @@ async function loadDataset(datasetKey, { resetControls = null } = {}) {
             if (State.cache[key]?.length || key === datasetKey) return;
             try {
                 const rows = await API.get(dataset.endpoint);
-                if (Array.isArray(rows)) State.cache[key] = rows;
+                if (request === libraryRequest && Array.isArray(rows)) State.cache[key] = rows;
             } catch (error) {
                 console.warn(`Failed to load ${key} overview`, error);
             }
         }));
 
-        if (shouldReset) {
-            State.filter = '';
-            State.sort = { key: null, dir: 'asc' };
-            State.libraryFilters = {};
-            const search = document.getElementById('dataset-search');
-            if (search) search.value = '';
-        }
+        if (request !== libraryRequest) return;
         renderLibraryFilters(datasetKey);
         renderDatasetTable(config, data);
         renderLibraryOverview();
     } catch (error) {
+        if (request !== libraryRequest) return;
         State.cache[datasetKey] = [];
         renderLibraryError(error?.message || `${config.label} could not be loaded.`);
         renderLibraryOverview();
     } finally {
-        setLibraryLoading(false);
+        if (request === libraryRequest) setLibraryLoading(false);
     }
 }
 
@@ -1882,7 +1918,7 @@ function resetLibraryFilters() {
     if (search) search.value = '';
     renderLibraryFilters(State.currentDataset);
     renderDatasetTable(DATASETS[State.currentDataset], State.cache[State.currentDataset] || []);
-    search?.focus();
+    if (!phoneLayout.matches) search?.focus();
 }
 
 async function clearCurrentDataset() {
@@ -1911,14 +1947,8 @@ async function clearCurrentDataset() {
 }
 
 function sortDataset(key) {
-    if (State.sort.key === key) {
-        State.sort.dir = State.sort.dir === 'asc' ? 'desc' : 'asc';
-    } else {
-        State.sort.key = key;
-        State.sort.dir = 'asc';
-    }
-    const config = DATASETS[State.currentDataset];
-    renderDatasetTable(config, State.cache[State.currentDataset]);
+    const descending = State.sort.key === key && State.sort.dir === 'asc';
+    setLibrarySort(key + (descending ? ':desc' : ':asc'));
 }
 
 function compareDatasetValues(valA, valB, direction = 'asc') {
@@ -1961,7 +1991,9 @@ function switchLibraryView(mode) {
 }
 
 function updateLibraryResults(visible, total) {
-    const filtered = Boolean(State.filter || Object.values(State.libraryFilters || {}).some(Boolean));
+    const count = Object.values(State.libraryFilters || {}).filter(Boolean).length;
+    const filtered = Boolean(State.filter || count);
+    document.querySelector('#dataset-filter-toggle span').textContent = count ? `Filters (${count})` : 'Filters';
     const status = document.getElementById('dataset-results-status');
     const reset = document.getElementById('dataset-filter-reset');
     const empty = document.getElementById('dataset-empty-state');
@@ -2151,7 +2183,7 @@ function renderDatasetTable(config, data) {
     }
 
     if (cards) cards.style.display = 'none';
-    if (table) table.style.display = processedData.length ? 'table' : 'none';
+    if (table) table.style.display = processedData.length ? '' : 'none';
     if (table) {
         table.className = 'data-table'; // Ensure class is set
         table.innerHTML = '';
@@ -2234,6 +2266,29 @@ function renderDatasetTable(config, data) {
             }
             tr.appendChild(td);
         });
+
+        // Keep every field and action available without filling the phone screen.
+        const primary = tr.cells[0];
+        const summary = document.createElement('small');
+        summary.className = 'record-summary';
+        const fields = {
+            cities: ['country', 'timezone'], airports: ['iata_code', 'icao_code', 'city_id'],
+            airlines: ['alliance'], aircraft_models: ['model', 'series', 'subtype']
+        }[State.currentDataset];
+        summary.textContent = fields.map(key => tr.cells[config.columns.findIndex(col => col.key === key)].textContent)
+            .filter(value => value && value !== '-').join(' · ');
+        primary.append(summary);
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'record-more';
+        more.setAttribute('aria-label', 'Record fields and actions');
+        more.setAttribute('aria-expanded', 'false');
+        more.innerHTML = '<i class="fa-solid fa-ellipsis" aria-hidden="true"></i>';
+        more.onclick = event => {
+            event.stopPropagation();
+            more.setAttribute('aria-expanded', String(tr.classList.toggle('expanded')));
+        };
+        primary.append(more);
 
         // Actions
         const tdAction = document.createElement('td');
@@ -2411,7 +2466,8 @@ function openModal(title, contentFn, onSave) {
     requestAnimationFrame(() => {
         const firstControl = body.querySelector('input:not([type="hidden"]), select, textarea, button')
             || modal.querySelector('button');
-        (firstControl || modal).focus();
+        if (phoneLayout.matches) modal.focus({preventScroll: true});
+        else (firstControl || modal).focus();
     });
 }
 
@@ -2839,7 +2895,7 @@ function resetFlightFilters() {
     if (search) search.value = '';
     updateFlightHealthControl();
     renderFlights();
-    search?.focus();
+    if (!phoneLayout.matches) search?.focus();
 }
 
 function renderFlights({ error = '' } = {}) {
@@ -2930,8 +2986,8 @@ function renderFlights({ error = '' } = {}) {
             ? `<a class="registration-link" href="https://www.flightera.net/en/planes/${encodeURIComponent(f.registration)}" target="_blank" rel="noopener" title="Open registration on Flightera" aria-label="Open registration ${registration} on Flightera" onclick="event.stopPropagation()">${registration}<i class="fa-solid fa-arrow-up-right-from-square"></i></a>`
             : '-';
         const tags = [f.tag_generation, f.tag_winglets, f.tag_config].filter(Boolean);
-        const originTerminal = f.origin_terminal ? `Terminal ${escapeHtml(f.origin_terminal)}` : 'Terminal -';
-        const destTerminal = f.dest_terminal ? `Terminal ${escapeHtml(f.dest_terminal)}` : 'Terminal -';
+        const originTerminal = f.origin_terminal ? `Terminal ${escapeHtml(f.origin_terminal)}` : '';
+        const destTerminal = f.dest_terminal ? `Terminal ${escapeHtml(f.dest_terminal)}` : '';
         const airlineLogo = airlineLogoMarkup(f.airline_logo_url, f.airline_logo_source_url, f.airline_iata_code || f.airline_icao_code || f.airline_name);
         const airlineLogoLink = f.airline_id
             ? `<button class="airline-logo-link" title="Open Airline details" aria-label="Open Airline details: ${escapeHtml(f.airline_name || '-')}" onclick="event.stopPropagation(); openEntityPanel('airlines', ${Number(f.airline_id)})">${airlineLogo}</button>`
@@ -2947,12 +3003,25 @@ function renderFlights({ error = '' } = {}) {
 
         tr.className = `flight-row${healthGaps.length ? ' flight-row-needs-attention' : ''}`;
         tr.title = healthGaps.length ? `Open flight details · Missing: ${healthLabel}` : 'Open flight details';
+        const passInfo = [f.airline_name, f.aircraft_model, f.seat_number && 'Seat ' + f.seat_number].filter(Boolean).join(' · ');
+        const routePoint = (code, name, terminal, scheduled, actual) => `
+            <div class="flight-route-point">
+                <strong>${safe(code)}</strong>
+                <span class="flight-route-name">${escapeHtml(name || '')}</span>
+                <span class="flight-route-terminal">${terminal}</span>
+                <b>${escapeHtml(formatFlightTime(actual || scheduled))} <small>${actual ? 'Actual' : 'Sched'}</small></b>
+            </div>`;
         tr.innerHTML = `
             <td class="flight-cell flight-summary" data-label="Date / Flight">
                 <div class="flight-summary-date">${displayDate}${healthWarning}</div>
-                <div class="flight-route-strip"><div class="flight-route-point"><span class="flight-route-name">${safe(f.origin_name || f.origin_code)}</span><small class="flight-route-terminal">${safe(f.origin_code)} · ${originTerminal}</small></div><i class="fa-solid fa-plane"></i><div class="flight-route-point"><span class="flight-route-name">${safe(f.dest_name || f.dest_code)}</span><small class="flight-route-terminal">${safe(f.dest_code)} · ${destTerminal}</small></div></div>
+                <div class="flight-route-strip">
+                    ${routePoint(f.origin_code, f.origin_name, originTerminal, f.std, f.atd)}
+                    <i class="fa-solid fa-plane" aria-hidden="true"></i>
+                    ${routePoint(f.dest_code, f.dest_name, destTerminal, f.sta, f.ata)}
+                </div>
                 <div class="flight-summary-main flight-summary-actions"><div><div class="flight-summary-number">${safe(f.flight_number)}</div>${codeshareNumbers.length ? `<div class="flight-codeshare-inline">Codeshare · ${codeshareNumbers.map(escapeHtml).join(' · ')}</div>` : ''}</div><div class="flight-summary-button-group"><button class="btn btn-sm flight-update-summary action-api" data-action-label="Update" aria-label="Update flight from AeroAPI" title="Update from AeroAPI"><i class="fa-solid fa-cloud-arrow-down"></i><span>API</span></button></div></div>
-                <div class="flight-row-hint"><span>View flight details</span><i class="fa-solid fa-chevron-right"></i></div>
+                <div class="flight-pass-info">${escapeHtml(passInfo)}</div>
+                <button type="button" class="flight-row-hint"><span>View flight details</span><i class="fa-solid fa-chevron-right"></i></button>
             </td>
             <td class="flight-cell flight-times" data-label="Times">
                 <div class="flight-times-grid">
@@ -3546,6 +3615,7 @@ async function openAddFlightModal() {
 
     openModal('Add Flight (Quick)', () => {
         const form = createForm(flightFields);
+        form.classList.add('quick-flight');
         // Set default date to today
         const dateInput = form.querySelector('[name="date"]');
         if (dateInput) {
@@ -3756,7 +3826,7 @@ function renderJourneyHighlights(stats) {
             label: 'On-time performance',
             value: otp.total_tracked ? `${otp.on_time_rate}% on-time` : 'No actual arrival data',
             recordLabel: 'Tracked flights',
-            meta: `${otp.total_tracked} tracked · Dep ${otp.avg_departure_delay}m / Arr ${otp.avg_arrival_delay}m delay`,
+            meta: otp.total_tracked ? `${otp.total_tracked} tracked · Dep ${otp.avg_departure_delay}m / Arr ${otp.avg_arrival_delay}m delay` : '0',
             flights: () => filterFlightsForInsight('delayed')
         },
     ];
@@ -4454,11 +4524,12 @@ async function loadProfile() {
         status.value = State.journeyStatus;
         status.onchange = () => { State.journeyStatus = status.value; updateJourneyScope(); };
         document.querySelectorAll('[data-journey-tab]').forEach(button => {
-            button.onclick = () => { State.journeyTab = button.dataset.journeyTab; showJourneyTab(); };
+            button.onclick = () => { window.scrollTo(0, 0); State.journeyTab = button.dataset.journeyTab; showJourneyTab(); };
         });
         updateJourneyScope();
     } catch (e) {
         console.error("Profile load error", e);
+        document.getElementById('journey-scope-note').hidden = false;
         document.getElementById('journey-scope-note').textContent = 'Unable to load flights. Please refresh to retry.';
     }
 }
@@ -4469,8 +4540,7 @@ function updateJourneyScope() {
     State.cache.stats = aggregateJourneyStats(State.journeyFlights, State.journeyCities || [], f => isProfileFlightCompleted(f, now));
     renderHeaderStats(State.journeyFlights);
     renderJourneyHighlights(State.cache.stats);
-    const label = { completed: 'Completed', pending: 'Upcoming / ongoing', all: 'All flights' }[State.journeyStatus];
-    document.getElementById('journey-scope-note').textContent = `${State.journeyYear === 'all' ? 'All years' : State.journeyYear} · ${label} · ${State.journeyFlights.length} flights. Map, records and profile insights follow these filters; trend charts always use all flights.`;
+    document.getElementById('journey-scope-note').textContent = 'Filters apply to your overview and profile. Trends include all flights.';
     renderJourneyRecent(State.journeyFlights);
     showJourneyTab();
 }
@@ -4478,6 +4548,7 @@ function updateJourneyScope() {
 function showJourneyTab() {
     document.querySelectorAll('[data-journey-view]').forEach(section => { section.hidden = section.dataset.journeyView !== State.journeyTab; });
     document.querySelectorAll('[data-journey-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.journeyTab === State.journeyTab)));
+    document.getElementById('journey-scope-note').hidden = State.journeyTab === 'overview';
     // Render only visible charts: Chart.js cannot measure hidden containers reliably.
     if (State.journeyTab === 'statistics') {
         renderJourneyTrends(aggregateJourneyStats(State.cache.flights || [], State.journeyCities || [], isProfileFlightCompleted), State.cache.stats);
@@ -4497,6 +4568,7 @@ function renderJourneyRecent(flights) {
         if (State.journeyStatus === 'completed' && title === 'Upcoming / ongoing') continue;
         if (State.journeyStatus === 'pending' && title === 'Recent flights') continue;
         const card = document.createElement('article');
+        if (title === 'Upcoming / ongoing' && rows.length) card.className = 'has-upcoming';
         card.innerHTML = `<h2>${title}</h2>`;
         if (!rows.length) card.insertAdjacentHTML('beforeend', '<p>No flights in this scope.</p>');
         rows.forEach(f => {
@@ -5039,18 +5111,21 @@ function getProcessedDatasetData(config, data) {
 
     // 3. Sort
     if (State.sort.key) {
+        const column = config.columns.find(c => c.key === State.sort.key);
+        const lookup = column?.type === 'lookup'
+            ? new Map((State.cache[column.lookup] || []).map(item => [item.id, item[column.display]]))
+            : null;
         processedData.sort((a, b) => {
             let valA = a[State.sort.key];
             let valB = b[State.sort.key];
 
-            const colDef = config.columns.find(c => c.key === State.sort.key);
-            if (colDef && colDef.type === 'lookup' && State.cache[colDef.lookup]) {
-                const lookupA = State.cache[colDef.lookup].find(i => i.id === valA);
-                const lookupB = State.cache[colDef.lookup].find(i => i.id === valB);
-                valA = lookupA ? lookupA[colDef.display] : valA;
-                valB = lookupB ? lookupB[colDef.display] : valB;
+            if (lookup) {
+                valA = lookup.get(valA) ?? valA;
+                valB = lookup.get(valB) ?? valB;
             }
-
+            if (['lat', 'lon'].includes(State.sort.key) && valA != null && valB != null && valA !== '' && valB !== '') {
+                return (Number(valA) - Number(valB)) * (State.sort.dir === 'asc' ? 1 : -1);
+            }
             return compareDatasetValues(valA, valB, State.sort.dir);
         });
     }

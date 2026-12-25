@@ -12,7 +12,7 @@ const fixture = [
 (async () => {
     const browser = await chromium.launch({args:['--no-sandbox']});
     try {
-        const page = await browser.newPage({viewport:{width:390,height:844}});
+        const page = await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:390,height:844}});
         const errors = [];
         const nativeDialogs = [];
         page.on('pageerror', e => errors.push(e.message));
@@ -33,6 +33,9 @@ const fixture = [
         });
         await page.goto('http://ui.test/',{waitUntil:'networkidle'});
         await page.waitForFunction(()=>State.journeyFlights?.length===2);
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.synthesizePinchGesture',{x:120,y:300,scaleFactor:2,gestureSourceType:'touch'});
+        assert.equal(await page.evaluate(()=>visualViewport.scale),1);
         assert.equal(await page.inputValue('#year-filter'),'all');
         assert.equal(await page.inputValue('#journey-status-filter'),'all');
         assert.equal(await page.locator('.journey-toolbar #year-filter').count(),1);
@@ -220,6 +223,7 @@ const fixture = [
         assert.equal(await page.evaluate(()=>document.activeElement?.id),'entity-panel');
         assert.ok(await page.locator('body').evaluate(element=>element.classList.contains('entity-panel-open')));
         assert.equal(await page.locator('.flight-hero-actions .action-label').textContent(),'Delete');
+        assert.ok(await page.locator('#entity-panel-body').evaluate(el=>el.scrollWidth<=el.clientWidth));
         await page.evaluate(()=>openEntityPanel('airports',1));
         await page.waitForFunction(()=>State.entityPanelCurrent?.type==='airports');
         assert.equal(await page.locator('#entity-panel-back').isEnabled(),true);
@@ -246,7 +250,8 @@ const fixture = [
         const dialog = page.locator('[role="dialog"]:not(#entity-panel)');
         assert.equal(await dialog.getAttribute('aria-modal'),'true');
         assert.equal(await dialog.locator('.modal-footer button').count(),2);
-        assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('name')),'flight_number');
+        await page.waitForFunction(()=>document.activeElement?.classList.contains('modal'));
+        assert.ok(await dialog.locator('input:visible').evaluateAll(inputs=>inputs.every(el=>parseFloat(getComputedStyle(el).fontSize)>=16)));
         assert.equal(await dialog.locator('[name="flight_number"]').getAttribute('required'),'');
         assert.equal(await dialog.locator('[name="date"]').getAttribute('required'),'');
         await page.keyboard.press('Escape');
@@ -279,6 +284,24 @@ const fixture = [
         assert.equal(await page.locator('#dataset-table tbody tr').count(),1);
         await page.locator('#dataset-filter-reset').click();
         assert.equal(await page.locator('#dataset-table tbody tr').count(),2);
+        await page.setViewportSize({width:320,height:740});
+        assert.ok(await page.locator('#dataset-filters-bar').isHidden());
+        await page.click('#dataset-filter-toggle');
+        await page.selectOption('#filter-city-country','UK');
+        assert.equal(await page.locator('#dataset-table tbody tr').count(),1);
+        await page.click('#dataset-filter-reset');
+        await page.click('#dataset-filter-toggle');
+        await page.selectOption('#dataset-sort','name:desc');
+        assert.ok((await page.locator('#dataset-table tbody tr').first().textContent()).startsWith('B'));
+        await page.locator('.record-more').first().click();
+        assert.ok(await page.locator('.data-actions .action-edit').first().isVisible());
+        await page.click('#btn-view-card');
+        assert.ok((await page.locator('.library-card-title').first().textContent()).startsWith('B'));
+        await page.selectOption('#dataset-sort','name:asc');
+        assert.ok((await page.locator('.library-card-title').first().textContent()).startsWith('A'));
+        await page.selectOption('#dataset-sort','');
+        await page.click('#btn-view-table');
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
         await page.setViewportSize({width:1024,height:900});
         await page.locator('#dataset-table .data-sort-button').first().click();
         assert.equal(await page.locator('#dataset-table th').first().getAttribute('aria-sort'),'ascending');

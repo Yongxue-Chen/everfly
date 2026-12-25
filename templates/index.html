@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
     <title>everfly</title>
     <!-- Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
@@ -22,7 +22,7 @@
         const CURRENT_USER = {{ user| tojson | safe }};
         const CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
-    <link rel="stylesheet" href="/static/css/style.css?v=ui-scope-1">
+    <link rel="stylesheet" href="/static/css/style.css?v=mobile-1">
 </head>
 
 <body>
@@ -141,7 +141,7 @@
                 <div class="flight-list-toolbar" aria-label="Flight list controls">
                     <label class="flight-search" for="flight-search">
                         <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                        <input type="search" id="flight-search" placeholder="Search flights, routes, airlines or aircraft" autocomplete="off" oninput="filterFlights()">
+                        <input type="search" id="flight-search" aria-label="Search flights" placeholder="Search flights, routes or airlines" autocomplete="off" oninput="filterFlights()">
                     </label>
                     <label class="flight-sort-control" for="flight-sort-select">
                         <span>Sort</span>
@@ -191,21 +191,29 @@
         <!-- Datasets View -->
         <section id="view-datasets" class="view" style="display: none;">
             <div class="container">
-                <div class="library-heading"><div><span class="journey-eyebrow">Reference data</span><h2>Library</h2><p class="view-subtitle">Manage the places, airlines and aircraft behind your journeys.</p></div></div>
+                <div class="library-heading"><div><span class="journey-eyebrow">Reference data</span><h2>Library</h2><p class="view-subtitle">Manage the places, airlines and aircraft behind your journeys.</p></div>
+                    <button type="button" id="dataset-add-button" class="btn btn-primary" onclick="openAddDatasetModal()"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>Add city</span></button>
+                </div>
                 <div id="library-overview" class="library-overview"></div>
                 <div class="dataset-content">
                     <div class="toolbar library-toolbar" aria-label="Library controls">
-                        <button type="button" id="dataset-add-button" class="btn btn-primary" onclick="openAddDatasetModal()"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>Add city</span></button>
                         <label class="search-box library-search" for="dataset-search">
                             <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                            <input type="search" id="dataset-search" placeholder="Search cities..." autocomplete="off" oninput="filterDataset()">
+                            <input type="search" id="dataset-search" aria-label="Search library" placeholder="Search cities..." autocomplete="off" oninput="filterDataset()">
                         </label>
+                        <label class="library-sort">
+                            <i class="fa-solid fa-arrow-down-wide-short" aria-hidden="true"></i>
+                            <select id="dataset-sort" aria-label="Sort records" onchange="setLibrarySort(this.value)"></select>
+                        </label>
+                        <button type="button" id="dataset-filter-toggle" class="btn" aria-expanded="false" aria-controls="dataset-filters-bar" onclick="toggleLibraryFilters()">
+                            <i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Filters</span>
+                        </button>
                         <button type="button" id="dataset-filter-reset" class="btn btn-sm btn-text" onclick="resetLibraryFilters()" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i><span>Clear</span></button>
                         <div class="view-toggle-group" role="group" aria-label="Library layout">
-                            <button type="button" id="btn-view-table" class="btn btn-sm btn-view-toggle active" onclick="switchLibraryView('table')" aria-pressed="true" title="Table view">
+                            <button type="button" id="btn-view-table" class="btn btn-sm btn-view-toggle active" onclick="switchLibraryView('table')" aria-pressed="true" aria-label="List or table view" title="Table view">
                                 <i class="fa-solid fa-list" aria-hidden="true"></i><span>Table</span>
                             </button>
-                            <button type="button" id="btn-view-card" class="btn btn-sm btn-view-toggle" onclick="switchLibraryView('card')" aria-pressed="false" title="Card view">
+                            <button type="button" id="btn-view-card" class="btn btn-sm btn-view-toggle" onclick="switchLibraryView('card')" aria-pressed="false" aria-label="Card view" title="Card view">
                                 <i class="fa-solid fa-table-cells" aria-hidden="true"></i><span>Cards</span>
                             </button>
                         </div>
@@ -260,7 +268,7 @@
     </aside>
 
     <script src="/static/js/journey-stats.js?v=ui-stage2-3"></script>
-    <script src="/static/js/app.js?v=ui-globe-1"></script>
+    <script src="/static/js/app.js?v=mobile-1"></script>
 </body>
 
 </html>

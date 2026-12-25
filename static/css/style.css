@@ -3085,6 +3085,7 @@ th[onclick] {
     margin-bottom: 20px;
 }
 .flight-detail-card {
+    box-sizing: border-box;
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     border-radius: 12px;
@@ -3552,4 +3553,148 @@ body.entity-panel-open { overflow: hidden; }
 
 @media (max-width: 768px) {
     .journey-overview-records .journey-highlights { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Touch navigation and shared form surfaces */
+html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
+.flight-row-hint { background: none; border: 0; padding: 0; cursor: pointer; }
+.library-heading { justify-content: space-between; align-items: center; gap: 8px; }
+#dataset-add-button { display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; }
+.flight-pass-info, .record-summary, .record-more, #dataset-filter-toggle { display: none; }
+.dataset-content .library-toolbar { grid-template-columns: minmax(0, 1fr) minmax(165px, 220px) auto auto auto; }
+.library-sort { display: flex; align-items: center; position: relative; min-width: 0; }
+.library-sort i { position: absolute; left: 12px; pointer-events: none; color: #31648c; }
+.library-sort select { width: 100%; min-width: 0; padding: 8px 4px 8px 34px; min-height: 42px; border: 1px solid #d6e1ec; border-radius: 11px; color: #17314f; background: white; font: inherit; }
+@media (max-width: 768px) {
+    body { --control-height: 44px; background: #f3f6fa; padding-bottom: calc(80px + env(safe-area-inset-bottom)); color: #162f49; }
+    body:has(.auth-container), body.seat-page { box-sizing: border-box; min-height: 100dvh; padding: 16px; background: #f3f6fa; }
+    body .auth-container, body .seat-form { box-sizing: border-box; border-radius: 20px; padding: 22px; box-shadow: var(--shadow-soft); }
+    body :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { font-size: 16px !important; min-width: 0; }
+    :is(button, a, select):active { opacity: .78; }
+    .navbar { position: relative; height: 52px; min-height: 0; padding: 0 16px; box-shadow: none; }
+    .navbar-brand { gap: 6px; }
+    .mobile-bottom-nav { padding-top: 5px; background: rgba(255,255,255,.97); box-shadow: 0 -4px 18px #112c500a; }
+    .mobile-nav-item { color: #61738a; gap: 5px; border-radius: 14px; }
+    .mobile-nav-item i { font-size: 19px; }
+    .mobile-nav-item.active { background: #eaf3ff; color: #075cae; }
+    .mobile-nav-primary i { width: 36px; height: 36px; margin-top: -10px; }
+    .modal-overlay:has(.quick-flight) { align-items: flex-end; background: #102f5066; }
+    .modal:has(.quick-flight) { height: auto; max-height: 96dvh; border-radius: 22px 22px 0 0; }
+    .modal:has(.quick-flight) .modal-body { flex: auto; padding-bottom: 4px; }
+    .modal, .entity-panel { box-sizing: border-box; max-width: 100%; outline: none; }
+    .modal-header, .entity-panel-header { flex-shrink: 0; min-height: 58px; padding: 8px 14px; box-sizing: border-box; }
+    .modal .close-btn, .entity-panel-header .btn-icon, .entity-hero-actions .btn { min-width: 44px; min-height: 44px; }
+    .modal .form-group :is(input:not([type=checkbox]):not([type=radio]),select,textarea), .seat-form :is(input,select) {
+        box-sizing: border-box; min-height: 48px; max-width: 100%; border: 1px solid #d6e1ec; border-radius: 12px; padding: 10px; background: #f8fafd; color: #17314f;
+    }
+    .modal-body, .entity-panel-body { overscroll-behavior: contain; scroll-padding: 16px; }
+    .modal-footer .btn { min-height: 48px; border-radius: 12px; }
+    .entity-panel-body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+    .flight-hero { flex-wrap: wrap; }
+    .flight-hero-actions { flex: 1 0 auto; justify-content: flex-end; }
+    .flight-hero-actions .btn { min-height: 44px; }
+    .flight-detail-value, .flight-hero-meta, .flight-route-code { white-space: normal; overflow-wrap: anywhere; }
+    .flight-boarding-pass { padding: 12px; }
+    .flight-time-col { min-width: 0; padding: 10px 8px; }
+    .flight-time-row, .flight-meta-bar, .track-controls-row { flex-wrap: wrap; gap: 5px; }
+    .entity-hero-copy { min-width: 0; }
+    .entity-hero { flex-wrap: wrap; }
+    .entity-field, .entity-related-row { overflow-wrap: anywhere; }
+
+    /* Journey */
+    .journey-toolbar { top: 0; gap: 8px; padding: 8px 12px 10px; box-shadow: 0 3px 12px #17314f08; }
+    .journey-filters { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; }
+    .journey-filters label { min-width: 0; font-size: 0; gap: 0; }
+    .journey-filters select { width: 100%; padding: 6px; border-radius: 10px; }
+    #journey-scope-note { font-size: 12px; margin: 0; }
+    #journey-hero { background: linear-gradient(125deg,#0d365f,#0b62ad); border: none; border-radius: 20px; padding: 16px; gap: 14px; margin: 0 12px; }
+    #journey-hero h1 { color: white; }
+    #journey-hero .journey-eyebrow, #journey-hero p { color: #d6ebff; }
+    #journey-hero p { margin-top: 4px; line-height: 1.4; }
+    .journey-overview-records { padding: 0; background: transparent; border: none; border-radius: 0; }
+    .journey-overview-records > .stats-header { display: none; }
+    #journey-highlights { gap: 0; }
+    #journey-highlights .journey-highlight-card { min-height: 0; display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 9px; padding: 10px 0; border: none; border-top: 1px solid #ffffff36; border-radius: 0; background: transparent; text-align: left; box-shadow: none; }
+    #journey-highlights .journey-highlight-icon { width: 30px; height: 30px; color: white; background: #ffffff1c; border-color: #ffffff20; font-size: 14px; }
+    #journey-highlights .journey-highlight-card div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
+    #journey-highlights .journey-highlight-card div > span { color: #deefff; font-size: 13px; text-transform: none; letter-spacing: 0; }
+    #journey-highlights strong { color: white; font-size: 17px; margin: 0; }
+    #journey-highlights .journey-highlight-record, #journey-highlights b { color: #cde6ff; font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+    #journey-highlights .journey-highlight-record { width: 100%; }
+    .journey-map-panel { order: 1; }
+    .journey-recent { margin: 0 12px; grid-template-columns: minmax(0,1fr); gap: 12px; }
+    .journey-recent article { padding: 16px 16px 4px; }
+    .journey-recent .has-upcoming { order: -1; }
+    .journey-recent-flight { grid-template-columns: minmax(0,1fr) auto; align-items: center; text-align: left; }
+    .journey-recent-flight strong { grid-column: 2; grid-row: 1 / 3; color: #075cae; }
+    .journey-recent-flight small, .journey-recent-flight span { overflow-wrap: anywhere; }
+    .journey-chart-card { padding: 12px; }
+    .journey-map-panel .map-controls { max-width: calc(100% - 52px); }
+
+    /* Flight passes */
+    #view-flights .container, #view-datasets .container { margin: 12px; }
+    .flights-header, .library-heading { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    :is(.flights-header,.library-heading) :is(.journey-eyebrow,.view-subtitle) { display: none; }
+    #flight-health-filter { display: inline-flex; align-items: center; font-size: 13px; }
+    .flight-list-toolbar, .dataset-content .library-toolbar { gap: 8px; padding: 0; background: transparent; border: none; box-shadow: none; margin-bottom: 10px; }
+    .flight-list-toolbar { grid-template-columns: minmax(0,1fr) auto auto; }
+    .flight-search input, .flight-sort-control select { background: white; }
+    .flight-results-status { grid-column: 3; grid-row: 2; }
+    #flights-table tbody { gap: 12px; }
+    #flights-table .flight-row { padding: 0; display: block; box-shadow: 0 3px 12px #16395a08; }
+    #flights-table .flight-row-needs-attention { border-left: 3px solid #e7a349; }
+    #flights-table .flight-cell:not(.flight-summary) { display: none; }
+    #flights-table .flight-summary { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 0 14px; border: 0; }
+    #flights-table .flight-pass-info:not(:empty) { display: block; grid-column: 1 / -1; padding: 10px 0 4px; font-size: 13px; color: #526781; overflow-wrap: anywhere; }
+    #flights-table .flight-summary-date { grid-column: 2; grid-row: 1; font-size: 13px; color: #526781; }
+    #flights-table .flight-summary-main { grid-column: 1; grid-row: 1; min-height: 46px; }
+    #flights-table .flight-summary-number { margin: 0; font-size: 17px; }
+    #flights-table .flight-summary-button-group { position: absolute; bottom: 4px; left: 12px; }
+    #flights-table .flight-update-summary { min-height: 44px; padding: 0 14px; border-radius: 12px; }
+    #flights-table .flight-route-strip { padding: 12px 0; border-top: 1px solid #edf1f6; border-bottom: 1px dashed #d6e1ec; letter-spacing: 0; }
+    #flights-table .flight-route-point:last-child { text-align: right; }
+    #flights-table .flight-route-point strong { font-size: 25px; letter-spacing: .02em; }
+    #flights-table .flight-route-name, #flights-table .flight-route-terminal, #flights-table .flight-route-point small { font-size: 12px; color: #60758d; font-weight: 400; }
+    #flights-table .flight-route-point b { margin-top: 5px; color: #142943; }
+    #flights-table .flight-route-strip i { font-size: 17px; color: #4080bc; }
+    #flights-table .flight-row-hint { grid-column: 1 / -1; min-height: 52px; margin: 0 0 0 78px; font-size: 13px; color: #075cae; }
+
+    /* Library category switcher, filters and list */
+    .library-overview { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; margin: 0 0 12px; }
+    .library-overview-card { display: flex; flex-direction: column; gap: 5px; align-items: center; padding: 9px 1px; border-radius: 13px; box-shadow: none; }
+    .library-overview-icon { display: none; }
+    .library-overview-card small { text-align: center; text-transform: none; font-size: 13px; letter-spacing: 0; color: #526781; }
+    .library-overview-card strong { text-align: center; font-size: 18px; }
+    .library-overview-card[aria-pressed="true"] { background: #075cae; border-color: #075cae; box-shadow: none; }
+    .library-overview-card.active :is(small,strong) { color: #fff; }
+    .library-health-pill { padding: 3px 6px; font-size: 11px; }
+    .dataset-content { background: transparent; padding: 0; border: 0; box-shadow: none; border-radius: 0; overflow: visible; }
+    .dataset-content .library-toolbar { grid-template-columns: minmax(0,1fr) auto auto; align-items: center; }
+    .library-sort { grid-column: 1 / 3; grid-row: 2; }
+    .library-sort select { min-height: 44px; }
+    #dataset-filter-toggle { display: flex; align-items: center; justify-content: center; gap: 6px; background: white; border: 1px solid #d6e1ec; color: #17314f; border-radius: 11px; grid-column: 3; grid-row: 2; }
+    #dataset-filter-toggle[aria-expanded=true] { background: #e4f1ff; border-color: #8bb8df; }
+    #dataset-filter-reset { grid-column: 2; grid-row: 3; }
+    .dataset-content .library-toolbar .view-toggle-group { grid-column: 3; grid-row: 3; padding: 2px; justify-self: end; }
+    .dataset-content .view-toggle-group .btn { width: 44px; height: 44px; margin: 0; }
+    .btn-view-toggle span { display: none; }
+    .dataset-results-status { grid-column: 1; grid-row: 3; white-space: normal; }
+    #dataset-filters-bar:not(.expanded) { display: none !important; }
+    .filters-bar label { min-width: 0; flex-direction: column; align-items: stretch; }
+    .filters-bar select { width: 100%; }
+    .dataset-cards-grid { grid-template-columns: minmax(0,1fr); margin: 0; gap: 10px; }
+    .library-card, .data-cell, .record-summary { overflow-wrap: anywhere; white-space: normal; }
+    .library-card-actions .btn { flex: 1; padding: 6px; min-height: 44px !important; }
+    #dataset-table { width: 100%; }
+    #dataset-table tbody { gap: 7px; grid-template-columns: minmax(0,1fr); }
+    #dataset-table .data-row { box-shadow: none; padding: 12px; gap: 10px; }
+    #dataset-table .data-cell:first-child { position: relative; padding: 0 48px 0 0; min-height: 44px; font-size: 16px; font-weight: 700; color: #17314f; border: 0; }
+    #dataset-table .data-cell:first-child > span { flex-wrap: wrap; gap: 4px; }
+    #dataset-table .data-row:not(.expanded) .data-cell:not(:first-child) { display: none; }
+    .record-more { display: grid; place-items: center; position: absolute; right: 0; top: 0; width: 44px; height: 44px; border-radius: 12px; background: #f1f6fc; color: #21588e; border: none; font-size: 18px; }
+    .record-summary { display: block; margin-top: 5px; font-size: 13px; font-weight: 400; color: #61738a; }
+    .expanded .record-summary { display: none; }
+}
+@media (max-height: 520px) and (max-width: 768px) {
+    .journey-toolbar { position: static; }
 }
