@@ -26,8 +26,8 @@ const fixture = [
             if (pathname.startsWith('/static/')) return route.fulfill({contentType:pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'image/png',body:fs.readFileSync(path.join(root,pathname))});
             let data = [];
             if (pathname === '/api/flights/1/track') data = estimated
-                ? {status:'estimated',source:'great_circle',gaps:[],points:[{lat:40,lon:10},{lat:50,lon:20}]}
-                : {status:'partial',source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
+                ? {status:'estimated',refresh_reason:'history_required',source:'great_circle',gaps:[],points:[{lat:40,lon:10},{lat:50,lon:20}]}
+                : {status:'partial',metrics:{coverage_percent:9.1,covered_seconds:60,duration_seconds:660,sampled_km:171,direct_km:426},source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
                     {lat:40,lon:179,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:00:00Z'},
                     {lat:40,lon:-179,altitude_m:1000,speed_kmh:400,timestamp:'2024-01-01T00:01:00Z'},
                     {lat:40,lon:-176,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:11:00Z'}
@@ -394,21 +394,40 @@ const fixture = [
         await seek(30000);
         assert.equal(await page.textContent('[data-alt]'),'500 m');
         assert.equal(await page.textContent('[data-speed]'),'200 km/h');
+        await page.click('.flight-track-section .track-expand');
+        const viewer = page.locator('.track-viewer[open]');
+        assert.equal(await viewer.locator('.track-plot').count(),2);
+        assert.equal(await viewer.locator('.track-metrics strong').first().textContent(),'9.1%');
+        assert.equal(await viewer.locator('input[type=range]').inputValue(),'30000');
+        await viewer.locator('[data-map-only]').click();
+        assert.ok(await viewer.locator('.flight-track-controls').isHidden());
+        await viewer.locator('[data-map-only]').click();
+        await page.setViewportSize({width:844,height:390});
+        assert.ok(await viewer.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await page.keyboard.press('Escape');
+        await viewer.waitFor({state:'hidden'});
+        await page.setViewportSize({width:320,height:740});
         await seek(330000);
         assert.ok(await page.isVisible('[data-gap]'));
         assert.equal(await page.textContent('[data-alt]'),'— m');
         assert.equal(await page.locator('.track-plane').evaluate(el=>el.style.opacity),'0');
+        await page.click('[data-skip]');
+        assert.equal(await page.locator('.flight-track-section input[type=range]').inputValue(),'660000');
         await page.click('[data-focus]');
         await page.waitForSelector('.track-focused [data-play]');
         assert.ok(await page.isVisible('#flight-map'));
         assert.ok((await page.textContent('.track-focus-heading')).includes('TEST1'));
         assert.ok(await page.evaluate(()=>State.map.getBounds().getEast()-State.map.getBounds().getWest()<60));
+        await page.click('.track-focused .track-expand');
+        await viewer.locator('[data-close]').click();
         await page.click('.track-focused [data-play]');
         await page.click('.track-focus-heading button');
         assert.equal(await page.locator('.track-focused').count(),0);
         estimated = true;
         await page.evaluate(()=>openEntityPanel('flights',1));
         await page.waitForSelector('[data-status="estimated"]');
+        assert.match(await page.textContent('.flight-track-section [data-description]'),/10-day/);
+        assert.ok(await page.isHidden('.flight-track-section [data-refresh]'));
         assert.ok(await page.isHidden('.flight-track-controls'));
         await page.click('[data-focus]');
         assert.ok(await page.isHidden('.track-focused .flight-track-controls'));

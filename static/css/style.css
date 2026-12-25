@@ -3672,3 +3672,139 @@ html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
     .record-summary { display: block; margin-top: 5px; font-size: 13px; font-weight: 400; color: #61738a; }
     .expanded .record-summary { display: none; }
 }
+
+/* Flight playback and profiles share elapsed time as their horizontal axis. */
+.track-expand, .track-viewer header button, .flight-track-controls [data-skip] {
+    min-height: 44px;
+    border: 1px solid #ccdae8;
+    border-radius: 12px;
+    background: white;
+    color: #125d99;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.track-expand {
+    position: absolute;
+    z-index: 1000;
+    top: 10px;
+    right: 10px;
+    width: 44px;
+    font-size: 18px;
+    box-shadow: 0 2px 10px #19375321;
+}
+.flight-track-controls { min-width: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.flight-track-controls .track-btn, .flight-track-controls select { min-height: 44px; padding: 0 12px; }
+.track-timeline .track-progress-slider { margin: 6px 0 0; display: block; cursor: ew-resize; }
+.track-elapsed, .track-plot > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 5px;
+    color: #5d7289;
+    font-size: 12px;
+}
+.track-elapsed span:first-child { color: #075cae; font-weight: 700; }
+.flight-track-controls .flight-track-hud { margin: 10px 0; font-family: inherit; font-weight: 600; }
+.flight-track-controls [data-gap]:not([hidden]) {
+    background: #fff2dc;
+    color: #84430d;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 10px;
+}
+.flight-track-controls [data-skip] { background: transparent; color: inherit; border: none; padding: 0 10px; }
+.track-plot {
+    position: relative;
+    margin-top: 12px;
+    cursor: crosshair;
+    touch-action: pan-y;
+    user-select: none;
+    color: #0968c2;
+}
+.track-plot[data-series="speed_kmh"] { color: #007d78; }
+.track-plot strong { color: inherit; font-size: 13px; }
+.track-plot svg {
+    width: 100%;
+    height: 58px;
+    display: block;
+    margin-top: 6px;
+    background: repeating-linear-gradient(to top, #dbe6f0 0 1px, transparent 1px 33.33%);
+}
+.track-plot rect { fill: #f3b54a38; }
+.track-plot path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.track-plot i {
+    position: absolute;
+    bottom: 0;
+    height: 58px;
+    width: 2px;
+    background: #182f49;
+    left: clamp(0px, var(--cursor), 100% - 2px);
+    pointer-events: none;
+}
+.track-no-readings, .track-method { color: #5d7289; font-size: 12px; line-height: 1.5; margin-top: 10px; }
+.track-method summary { cursor: pointer; color: #125d99; }
+.track-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; padding-top: 12px; }
+.track-metrics div { display: grid; align-content: start; gap: 4px; font-size: 12px; color: #536b84; }
+.track-metrics strong { color: #162f49; font-size: 14px; overflow-wrap: anywhere; }
+
+body:has(.track-viewer[open]) { overflow: hidden; }
+.track-viewer[open] {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    margin: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0,1fr) auto;
+    grid-template-columns: minmax(0,1fr);
+    background: #fff;
+    color: #142943;
+    overflow: hidden;
+}
+.track-viewer header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+    border-bottom: 1px solid #dce5ee;
+}
+.track-viewer header > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.track-viewer header small { display: block; margin-top: 3px; font-size: 12px; color: #536b84; }
+.track-viewer header button { padding: 0 10px; flex-shrink: 0; }
+.track-viewer [data-close] { width: 44px; font-size: 17px; }
+.track-stage { position: relative; min-height: 0; min-width: 0; }
+.track-stage > .leaflet-container { height: 100%; width: 100%; }
+.track-viewer .flight-track-controls {
+    margin: 0;
+    padding: 12px 16px max(14px,env(safe-area-inset-bottom));
+    max-height: 52dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+}
+@media (min-width: 900px), (orientation: landscape) and (min-width: 560px) {
+    .track-viewer[open]:has(.flight-track-controls:not([hidden])) {
+        grid-template-columns: minmax(0,1fr) clamp(278px,34vw,480px);
+        grid-template-rows: auto minmax(0,1fr);
+    }
+    .track-viewer header { grid-column: 1 / -1; }
+    .track-viewer .flight-track-controls { max-height: none; border-left: 1px solid #dce5ee; }
+    .track-viewer .track-plot :is(svg,i) { height: clamp(64px,16dvh,175px); }
+}
+@media (max-width: 380px) {
+    .flight-track-controls .track-btn, .flight-track-controls select { padding: 0 6px; }
+    .track-viewer header { gap: 5px; padding-inline: 8px; }
+    .track-viewer header strong { font-size: 14px; }
+    .track-viewer header small { font-size: 11px; }
+    .track-metrics strong { font-size: 13px; }
+}

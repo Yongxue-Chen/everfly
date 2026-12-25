@@ -76,6 +76,21 @@ def parse_time(value):
     return None
 
 
+def track_metrics(flight, times, points, gaps):
+    """Measure sampled intervals only. Gate and taxi times aren't ground track fixes."""
+    duration = (times[-1] - times[0]).total_seconds()
+    missing = {gap['index'] for gap in gaps}
+    covered = duration - sum(gap['seconds'] for gap in gaps)
+    sampled = sum(distance_km(points[i-1], (points[i]['lat'], points[i]['lon']))
+                  for i in range(1, len(points)) if i not in missing)
+    origin, dest = airport(flight, 'origin'), airport(flight, 'dest')
+    direct = distance_km(dict(lat=origin[0], lon=origin[1]), dest) if origin and dest else None
+    return dict(duration_seconds=duration, covered_seconds=covered,
+                coverage_percent=round(100 * covered / duration, 1),
+                sampled_km=round(sampled, 1) if covered else None,
+                direct_km=round(direct, 1) if direct is not None else None)
+
+
 def recording(raw, flight):
     """Validate both legacy arrays and new recordings, dropping projected fixes."""
     if not isinstance(raw, list):
@@ -122,7 +137,7 @@ def recording(raw, flight):
     if start and abs(start - times[0]) > timedelta(minutes=45):
         partial = True
     return dict(source='aeroapi', status='partial' if gaps or partial else 'recorded',
-                points=points, gaps=gaps)
+                points=points, gaps=gaps, metrics=track_metrics(flight, times, points, gaps))
 
 
 def cached(flight):
@@ -148,9 +163,4 @@ def can_replace(previous, track):
     if previous['status'] == 'recorded' and track['status'] != 'recorded':
         return False
 
-    def covered_seconds(item):
-        first, last = item['points'][0], item['points'][-1]
-        duration = (parse_time(last['timestamp']) - parse_time(first['timestamp'])).total_seconds()
-        return duration - sum(gap['seconds'] for gap in item['gaps'])
-
-    return covered_seconds(track) >= covered_seconds(previous)
+    return track['metrics']['covered_seconds'] >= previous['metrics']['covered_seconds']

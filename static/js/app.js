@@ -562,7 +562,7 @@ async function deleteCurrentEntityPanel(button = null) {
 
 document.addEventListener('keydown', event => {
     const panel = document.getElementById('entity-panel');
-    if (!panel || panel.hidden || modalStack.length) return;
+    if (!panel || panel.hidden || modalStack.length || document.querySelector('.track-viewer[open]')) return;
     if (event.key === 'Escape') {
         event.preventDefault();
         closeEntityPanel();
@@ -915,7 +915,124 @@ function trackFrame(points, gaps, time) {
     };
 }
 
-function mountPlayback(layer, points, gaps, controls) {
+function formatTrackDuration(ms) {
+    const seconds = Math.floor(ms / 1000);
+    const pad = n => String(n).padStart(2, '0');
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(pad).join(':');
+}
+
+function trackMetricsMarkup(metrics) {
+    if (!metrics) return '';
+    const km = value => value == null ? '—' : value.toLocaleString('en-US') + ' km';
+    return `<div class="track-metrics">
+        <div><span>Coverage</span><strong>${metrics.coverage_percent}%</strong></div>
+        <div><span>Sampled</span><strong>${km(metrics.sampled_km)}</strong></div>
+        <div><span>Direct</span><strong>${km(metrics.direct_km)}</strong></div>
+    </div>
+    <details class="track-method"><summary>How this is measured</summary>
+        ${formatTrackDuration(metrics.covered_seconds * 1000)} covered between the first and last positions.
+        Gaps over 5 minutes are excluded from coverage and sampled distance.
+        Direct distance follows the great circle between airports.
+    </details>`;
+}
+
+// Keep both traces on one time scale, without drawing through missing readings.
+function trackPlot(points, gaps, key, title, unit) {
+    const start = points[0].time;
+    const duration = points.at(-1).time - start;
+    const x = point => (point.time - start) / duration * 1000;
+    const values = points.map(point => point[key]).filter(Number.isFinite);
+    if (!values.length) return `<div class="track-no-readings">${title} unavailable</div>`;
+    const low = Math.min(0, ...values);
+    const high = Math.max(low + 1, ...values);
+    const y = value => 95 - 90 * (value - low) / (high - low);
+    const path = [], bands = [];
+    let connected = false;
+    points.forEach((point, index) => {
+        if (gaps.has(index)) {
+            const left = x(points[index - 1]);
+            bands.push(`<rect x="${left}" width="${x(point) - left}" height="100" />`);
+            connected = false;
+        }
+        if (Number.isFinite(point[key])) {
+            path.push(`${connected ? 'L' : 'M'}${x(point).toFixed(3)} ${y(point[key]).toFixed(2)}`);
+            connected = true;
+        } else {
+            connected = false;
+        }
+    });
+    return `<div class="track-plot" data-series="${key}">
+        <div><strong>${title}</strong><span>Peak ${Math.max(...values).toLocaleString('en-US')} ${unit}</span></div>
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+            ${bands.join('')}<path d="${path.join(' ')}" vector-effect="non-scaling-stroke" />
+        </svg>
+        <i aria-hidden="true"></i>
+    </div>`;
+}
+
+// Move the mounted map and player into the top layer so entering and leaving
+// fullscreen preserves the exact playhead, speed, and playback state.
+function bindTrackViewer(map, controls, track, entity, bounds) {
+    const canvas = map.getContainer();
+    const expand = document.createElement('button');
+    expand.type = 'button';
+    expand.className = 'track-expand';
+    expand.setAttribute('aria-label', 'Full screen track');
+    expand.innerHTML = '<i class="fa-solid fa-expand" aria-hidden="true"></i>';
+    canvas.parentElement.append(expand);
+    const fit = () => {
+        map.invalidateSize({ pan: false });
+        map.fitBounds(bounds, { padding: [20,20], maxZoom: 12, animate: false });
+    };
+    let close;
+    expand.onclick = () => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'track-viewer';
+        dialog.setAttribute('aria-label', 'Flight track');
+        dialog.innerHTML = `
+            <header>
+                <div><strong>${escapeHtml(entity.flight_number)} · ${escapeHtml(entity.origin_code || '—')} → ${escapeHtml(entity.dest_code || '—')}</strong>
+                <small>${trackLabels[track.status]} · ${escapeHtml(String(entity.date || '').slice(0,10))}</small></div>
+                ${controls.hidden ? '' : '<button type="button" data-map-only aria-pressed="false">Map only</button>'}
+                <button type="button" data-close aria-label="Exit full screen" autofocus><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </header>
+            <div class="track-stage"></div>`;
+        const mapSlot = document.createComment('track map');
+        const playerSlot = document.createComment('track controls');
+        canvas.replaceWith(mapSlot);
+        controls.replaceWith(playerSlot);
+        const stage = dialog.querySelector('.track-stage');
+        stage.append(canvas);
+        dialog.append(controls);
+        document.body.append(dialog);
+        dialog.showModal();
+        const observer = new ResizeObserver(fit);
+        observer.observe(stage);
+        fit();
+        const toggle = dialog.querySelector('[data-map-only]');
+        if (toggle) toggle.onclick = () => {
+            controls.hidden = !controls.hidden;
+            toggle.textContent = controls.hidden ? 'Show data' : 'Map only';
+            toggle.setAttribute('aria-pressed', String(controls.hidden));
+        };
+        close = () => {
+            observer.disconnect();
+            if (toggle) controls.hidden = false;
+            mapSlot.replaceWith(canvas);
+            playerSlot.replaceWith(controls);
+            dialog.close();
+            dialog.remove();
+            close = null;
+            fit();
+            expand.focus({preventScroll:true});
+        };
+        dialog.querySelector('[data-close]').onclick = close;
+        dialog.oncancel = event => { event.preventDefault(); close(); };
+    };
+    return () => { close?.(); expand.remove(); };
+}
+
+function mountPlayback(layer, points, gaps, controls, metrics) {
     controls.innerHTML = `
         <div class="track-controls-row">
             <button type="button" class="track-btn" data-play>Play</button>
@@ -925,14 +1042,26 @@ function mountPlayback(layer, points, gaps, controls) {
                 <option value="60" selected>60×</option><option value="300">300×</option>
             </select>
         </div>
-        <input type="range" class="track-progress-slider" aria-label="Track time" min="0" step="1" value="0">
+        <div class="track-timeline">
+            <input type="range" class="track-progress-slider" aria-label="Track time" min="0" step="1" value="0">
+            <div class="track-elapsed"><span data-elapsed></span><span data-duration></span></div>
+        </div>
         <div class="flight-track-hud"><time></time><span data-alt></span><span data-speed></span></div>
-        <div data-gap hidden>No recorded position during this gap</div>`;
+        <div data-gap hidden>Missing positions <button type="button" data-skip>Skip gap →</button></div>
+        <div class="track-profiles">
+            ${trackPlot(points, gaps, 'altitude_m', 'Altitude', 'm')}
+            ${trackPlot(points, gaps, 'speed_kmh', 'Ground speed', 'km/h')}
+        </div>
+        ${trackMetricsMarkup(metrics)}`;
     const slider = controls.querySelector('input');
     const speed = controls.querySelector('select');
     const play = controls.querySelector('[data-play]');
     const start = points[0].time, duration = points.at(-1).time - start;
     slider.max = duration;
+    controls.querySelector('[data-duration]').textContent = formatTrackDuration(duration);
+    const elapsedLabel = controls.querySelector('[data-elapsed]');
+    const profiles = controls.querySelector('.track-profiles');
+    const crossesDate = points[0].timestamp.slice(0,10) !== points.at(-1).timestamp.slice(0,10);
     const plane = L.marker([points[0].lat, points[0].lon], {
         interactive: false, keyboard: false,
         icon: L.divIcon({ className: 'track-plane', iconSize: [22,22],
@@ -948,7 +1077,10 @@ function mountPlayback(layer, points, gaps, controls) {
         const time = start + elapsed;
         const position = trackFrame(points, gaps, time);
         slider.value = elapsed;
-        clock.textContent = new Date(time).toISOString().slice(11,19) + ' UTC';
+        const utc = new Date(time).toISOString();
+        clock.textContent = (crossesDate ? utc.slice(5,10) + ' ' : '') + utc.slice(11,19) + ' UTC';
+        elapsedLabel.textContent = formatTrackDuration(elapsed);
+        profiles.style.setProperty('--cursor', (elapsed / duration * 100) + '%');
         slider.setAttribute('aria-valuetext', clock.textContent);
         gap.hidden = !!position;
         plane.setOpacity(position ? 1 : 0);
@@ -980,12 +1112,41 @@ function mountPlayback(layer, points, gaps, controls) {
     }
     play.onclick = () => request === null ? run() : stop();
     controls.querySelector('[data-restart]').onclick = () => { elapsed = 0; run(); };
-    slider.oninput = () => { elapsed = Number(slider.value); last = performance.now(); draw(); };
+    function seek(value) {
+        elapsed = Math.min(duration, Math.max(0, value));
+        last = performance.now();
+        draw();
+    }
+    slider.oninput = () => seek(Number(slider.value));
+    slider.onkeydown = event => {
+        const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+        if (!direction) return;
+        event.preventDefault();
+        seek(elapsed + direction * (event.shiftKey ? 60000 : 1000));
+    };
+    controls.querySelector('[data-skip]').onclick = () => {
+        const next = points.find(p => p.time > start + elapsed);
+        if (next) seek(next.time - start);
+    };
+    for (const plot of profiles.querySelectorAll('.track-plot')) {
+        const scrub = event => {
+            const rect = plot.getBoundingClientRect();
+            seek(duration * (event.clientX - rect.left) / rect.width);
+        };
+        plot.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            plot.setPointerCapture(event.pointerId);
+            scrub(event);
+        };
+        plot.onpointermove = event => {
+            if (plot.hasPointerCapture(event.pointerId)) scrub(event);
+        };
+    }
     draw();
     return stop;
 }
 
-function mountTrack(map, track, controls) {
+function mountTrack(map, track, controls, entity) {
     const points = trackSamples(track);
     const coords = points.map(p => [p.lat, p.lon]);
     const layer = L.layerGroup().addTo(map);
@@ -1006,10 +1167,12 @@ function mountTrack(map, track, controls) {
     for (const [point, label] of [[coords[0], 'Start'], [coords.at(-1), 'End']]) {
         L.circleMarker(point, { radius: 5, color: '#075cae', fillOpacity: 1 }).addTo(layer).bindTooltip(label);
     }
-    map.fitBounds(L.latLngBounds(coords), { padding: [18,18], maxZoom: 12 });
+    const bounds = L.latLngBounds(coords);
+    map.fitBounds(bounds, { padding: [18,18], maxZoom: 12 });
     controls.hidden = !recorded;
-    const stop = recorded ? mountPlayback(layer, points, gaps, controls) : null;
-    return () => { stop?.(); layer.remove(); controls.replaceChildren(); };
+    const stop = recorded ? mountPlayback(layer, points, gaps, controls, track.metrics) : null;
+    const removeViewer = bindTrackViewer(map, controls, track, entity, bounds);
+    return () => { removeViewer(); stop?.(); layer.remove(); controls.replaceChildren(); };
 }
 
 function clearMiniTrack() {
@@ -1039,7 +1202,19 @@ async function loadAndRenderFlightTrack(entity, refresh = false) {
         section.dataset.status = track.status;
         status.textContent = trackLabels[track.status];
         description.textContent = trackDescription(track);
-        if (track.lookup_failed) showToast('AeroAPI refresh failed. No saved data was changed.', 'error');
+        const reason = {
+            history_required: 'Outside the 10-day refresh window. Historical lookup is not enabled.',
+            timeout: 'AeroAPI timed out. Try again later.',
+            connection: 'Could not connect to AeroAPI.',
+            access: 'AeroAPI denied access. Check your API key and plan.',
+            rate_limit: 'AeroAPI request limit reached. Try again later.',
+            no_match: 'No unique matching flight found for this date and route.',
+            lookup_failed: 'Could not retrieve or save the track.'
+        }[track.refresh_reason];
+        if (reason) description.textContent += ' ' + reason;
+        if (reason || track.lookup_failed) {
+            if (refresh) showToast(reason || 'Could not refresh the track.', track.lookup_failed ? 'error' : 'info');
+        }
         else if (refresh) showToast(track.refreshed ? 'Track saved.' : 'No better recording available.', track.refreshed ? 'success' : 'info');
         retry.hidden = !track.can_refresh;
         retry.onclick = () => loadAndRenderFlightTrack(entity, true);
@@ -1053,7 +1228,7 @@ async function loadAndRenderFlightTrack(entity, refresh = false) {
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             maxZoom: 18, attribution: '© OpenStreetMap contributors'
         }).addTo(map);
-        const cleanup = mountTrack(map, track, controls);
+        const cleanup = mountTrack(map, track, controls, entity);
         State.miniTrack = { destroy() { cleanup(); map.remove(); } };
         focus.onclick = () => focusFlightTrackOnMainMap(entity, track);
         focus.disabled = false;
@@ -1097,7 +1272,7 @@ function focusFlightTrackOnMainMap(entity, track) {
     panel.prepend(header);
     panel.append(controls);
     State.map.invalidateSize({ pan: false });
-    const cleanup = mountTrack(State.map, track, controls);
+    const cleanup = mountTrack(State.map, track, controls, entity);
     State.focusedTrack = () => {
         cleanup();
         controls.remove();

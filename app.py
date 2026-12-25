@@ -3684,6 +3684,20 @@ def _archive_arrival_track(uid, flight_id, candidate):
         current_app.logger.warning('Arrival track unavailable for flight %s (%s)', flight_id, type(exc).__name__)
 
 
+def _track_refresh_reason(exc):
+    # Only emit stable codes. Provider responses may contain private details.
+    if isinstance(exc, (requests.Timeout, TimeoutError)) or isinstance(exc.__context__, requests.Timeout):
+        return 'timeout'
+    if isinstance(exc, requests.ConnectionError) or str(exc).startswith('Connection Error:'):
+        return 'connection'
+    if str(exc).startswith('Date exceeding API plan limit'):
+        return 'history_required'
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    if str(exc).startswith('API Status '):
+        status = str(exc).split()[-1]
+    return {'401': 'access', '403': 'access', '429': 'rate_limit'}.get(str(status), 'lookup_failed')
+
+
 @app.route('/api/flights/<int:id>/track', methods=['GET', 'POST'])
 @login_required
 def get_flight_track(id):
@@ -3700,7 +3714,17 @@ def get_flight_track(id):
                      and (flight['origin_code'] or flight['origin_icao'])
                      and (flight['dest_code'] or flight['dest_icao'])
                      and g.user.get('api_key_encrypted'))
-    info = dict(id=id, can_refresh=can_fetch, cached=bool(previous))
+    cutoff = now - timedelta(days=10) + timedelta(seconds=10)
+    departure = (flight_tracks.local_time(flight, 'std', 'origin')
+                 or flight_tracks.local_time(flight, 'atd', 'origin'))
+    if not departure:
+        day_start = flight_tracks.local_time(flight, 'date', 'origin')
+        if day_start:
+            departure = day_start + timedelta(hours=24 if flight['origin_timezone'] else 36)
+    expired = bool(done and departure and departure <= cutoff)
+    can_fetch = can_fetch and not expired
+    info = dict(id=id, can_refresh=can_fetch, cached=bool(previous),
+                refresh_reason='history_required' if expired else None)
     if previous and not refresh:
         return jsonify(**info, **previous)
 
@@ -3714,13 +3738,21 @@ def get_flight_track(id):
             window = (build_aeroapi_departure_day_window(day, origin_tz) if origin_tz
                       else build_aeroapi_unknown_timezone_window(day))
             ident = flight['flight_number'].replace(' ', '').upper()
-            fa_id = _track_match(flight, fetch_aeroapi_data(ident, *window))
+            # The departure day can straddle the rolling API limit.
+            start = max(window[0], cutoff.strftime('%Y-%m-%dT%H:%M:%SZ'))
+            fa_id = _track_match(flight, fetch_aeroapi_data(ident, start, window[1]))
+            if not fa_id:
+                info['refresh_reason'] = 'no_match'
             track = _archive_track(flight, uid, fa_id, previous)
             if track:
                 return jsonify(id=id, can_refresh=True, cached=False, refreshed=True, **track)
         except Exception as exc:
             lookup_failed = True
-            current_app.logger.warning('Track lookup failed for flight %s (%s)', id, type(exc).__name__)
+            reason = _track_refresh_reason(exc)
+            info['refresh_reason'] = reason
+            if reason == 'history_required':
+                info['can_refresh'] = False
+            current_app.logger.warning('Track refresh failed for flight %s (%s, %s)', id, reason, type(exc).__name__)
     info['lookup_failed'] = lookup_failed
     if previous:
         return jsonify(**info, **previous, refreshed=False)

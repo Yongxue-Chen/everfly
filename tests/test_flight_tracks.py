@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 import os
 import unittest
 from unittest.mock import MagicMock, patch
@@ -34,8 +35,9 @@ class FlightTrackTests(unittest.TestCase):
             setattr(self, name.split('.')[-1], mock.start())
             self.addCleanup(mock.stop)
 
-    def request(self, method='GET', key='configured'):
-        with app.app.test_request_context('/api/flights/5/track', method=method):
+    def request(self, method='GET', key='configured', now=None):
+        with app.app.test_request_context('/api/flights/5/track', method=method), patch.object(app, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = now or datetime(2024, 5, 3, tzinfo=timezone.utc)
             g.user = {'id': 23, 'api_key_encrypted': key}
             return app.app.make_response(app.get_flight_track(id=5))
 
@@ -78,11 +80,59 @@ class FlightTrackTests(unittest.TestCase):
         self.assertEqual(data['status'], 'partial')
         self.assertEqual(data['gaps'], [{'index': 2, 'seconds': 7200}])
 
+    def test_coverage_and_distance_skip_missing_intervals(self):
+        self.raw[2]['timestamp'] = '2024-05-01T15:30:00Z'
+        metrics = flight_tracks.recording(self.raw, self.flight)['metrics']
+        self.assertEqual(metrics['duration_seconds'], 1200)
+        self.assertEqual(metrics['covered_seconds'], 300)
+        self.assertEqual(metrics['coverage_percent'], 25)
+        self.assertAlmostEqual(metrics['sampled_km'], 71.8, delta=0.4)
+        self.assertAlmostEqual(metrics['direct_km'], 143.4, delta=0.4)
+
+    def test_entirely_missing_intervals_are_not_zero_distance(self):
+        self.raw[1]['timestamp'] = '2024-05-01T15:25:00Z'
+        self.raw[2]['timestamp'] = '2024-05-01T15:40:00Z'
+        metrics = flight_tracks.recording(self.raw, self.flight)['metrics']
+        self.assertEqual(metrics['coverage_percent'], 0)
+        self.assertIsNone(metrics['sampled_km'])
+
+    def test_continuous_recording_uses_first_and_last_fix(self):
+        self.flight['atd'] = '2024-05-02 00:01'
+        metrics = flight_tracks.recording(self.raw, self.flight)['metrics']
+        self.assertEqual(metrics['coverage_percent'], 100)
+        self.assertEqual(metrics['covered_seconds'], 600)
+        self.assertAlmostEqual(metrics['sampled_km'], metrics['direct_km'], delta=0.2)
+
     def test_stale_or_malformed_legacy_recordings(self):
         for change in [dict(date='2024-05-05'), dict(dest_lat=30)]:
             self.assertIsNone(flight_tracks.cached(dict(self.flight, track_data=json.dumps(self.raw), **change)))
         for value in ('broken', '{}', '[null, 3, 4]'):
             self.assertIsNone(flight_tracks.cached(dict(self.flight, track_data=value)))
+
+    def test_history_does_not_spend_quota_or_replace_cache(self):
+        self.flight['track_data'] = json.dumps(self.raw)
+        for method in ('GET', 'POST'):
+            data = self.request(method, now=datetime(2024, 5, 21, tzinfo=timezone.utc)).get_json()
+            self.assertFalse(data['can_refresh'])
+            self.assertEqual(data['refresh_reason'], 'history_required')
+            self.assertEqual(len(data['points']), 3)
+        self.fetch_aeroapi_data.assert_not_called()
+        self.conn.execute.assert_not_called()
+
+    def test_recent_departure_on_cutoff_day(self):
+        now = datetime(2024, 5, 11, 15, 5, tzinfo=timezone.utc)
+        self.assertTrue(self.request('POST', now=now).get_json()['refreshed'])
+        self.assertEqual(self.fetch_aeroapi_data.call_args.args[1], '2024-05-01T15:05:10Z')
+
+    def test_refresh_reason_is_safe(self):
+        for error, reason in [(ValueError('API Status 429'), 'rate_limit'),
+                              (ValueError('API Status 403'), 'access'),
+                              (app.requests.Timeout('private'), 'timeout'),
+                              (ValueError('private'), 'lookup_failed')]:
+            self.fetch_aeroapi_data.side_effect = error
+            data = self.request('POST').get_json()
+            self.assertEqual(data['refresh_reason'], reason)
+            self.assertNotIn('private', str(data))
 
     def test_refresh_requires_unique_local_day_and_route(self):
         for candidates in ([dict(self.match, destination={'code':'OTHER'})], [self.match, self.match],
