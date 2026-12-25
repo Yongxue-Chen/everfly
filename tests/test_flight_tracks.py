@@ -1,0 +1,135 @@
+import json
+import os
+import unittest
+from unittest.mock import MagicMock, patch
+
+from flask import g
+from cryptography.fernet import Fernet
+
+os.environ.setdefault('MASTER_SECRET_KEY', Fernet.generate_key().decode())
+os.environ.setdefault('FLASK_SECRET_KEY', 'test-only')
+
+import app
+import flight_tracks
+
+
+class FlightTrackTests(unittest.TestCase):
+    def setUp(self):
+        self.flight = dict(id=5, date='2024-05-02', flight_number='TEST1',
+                           origin_airport_id=10, dest_airport_id=11,
+                           origin_code='AAA', dest_code='BBB', origin_icao='AAAA', dest_icao='BBBB',
+                           origin_timezone='Asia/Tokyo', dest_timezone='Asia/Tokyo',
+                           atd='2024-05-02 00:10', ata='2024-05-02 00:20',
+                           origin_lat=35, origin_lon=140, dest_lat=36, dest_lon=141, track_data=None)
+        self.raw = [dict(lat=35+i/2, lon=140+i/2, alt=370, spd=484,
+                         timestamp=f'2024-05-01T15:{10+5*i}:00Z') for i in range(3)]
+        self.match = dict(fa_flight_id='FA-1', scheduled_out='2024-05-01T15:10:00Z',
+                          actual_on='2024-05-01T15:20:00Z',
+                          origin={'code':'AAAA'}, destination={'code':'BBBB'})
+        self.conn = MagicMock()
+        self.conn.execute.return_value.rowcount = 1
+        for name, value in [('query_db', self.flight), ('database.get_db', self.conn),
+                            ('fetch_aeroapi_data', [self.match]), ('_fetch_track_positions', self.raw)]:
+            mock = patch('app.' + name, return_value=value)
+            setattr(self, name.split('.')[-1], mock.start())
+            self.addCleanup(mock.stop)
+
+    def request(self, method='GET', key='configured'):
+        with app.app.test_request_context('/api/flights/5/track', method=method):
+            g.user = {'id': 23, 'api_key_encrypted': key}
+            return app.app.make_response(app.get_flight_track(id=5))
+
+    def test_missing_record_is_scoped_and_returns_404(self):
+        self.query_db.return_value = None
+        self.assertEqual(self.request().status_code, 404)
+        self.assertEqual(self.query_db.call_args.args[1], (23, 23, 5, 23))
+
+    def test_legacy_simulation_is_never_recorded_or_saved(self):
+        self.flight['track_data'] = json.dumps([dict(lat=1, lon=1, alt=35000, spd=870)] * 35)
+        for key in (None, 'configured'):
+            data = self.request(key=key).get_json()
+            self.assertEqual(data['status'], 'estimated')
+            self.assertTrue(all(set(p) == {'lat', 'lon'} for p in data['points']))
+        self.fetch_aeroapi_data.assert_not_called()
+        self.conn.execute.assert_not_called()
+
+    def test_future_or_missing_airports(self):
+        self.flight.update(ata=None, date='2099-01-01')
+        self.assertEqual(self.request('POST').get_json()['status'], 'upcoming')
+        self.fetch_aeroapi_data.assert_not_called()
+        self.flight.update(dest_lon=None)
+        self.assertEqual(self.request().get_json()['status'], 'unavailable')
+
+    def test_legacy_units_time_order_and_deduplication(self):
+        self.raw[0].update(alt=None, spd=0)
+        self.flight['track_data'] = json.dumps(self.raw[::-1] + [self.raw[1], {}, dict(self.raw[2], lat=91)])
+        data = self.request(key=None).get_json()
+        self.assertEqual(data['status'], 'recorded')
+        self.assertEqual(len(data['points']), 3)
+        self.assertIsNone(data['points'][0]['altitude_m'])
+        self.assertEqual(data['points'][0]['speed_kmh'], 0)
+        self.assertEqual(data['points'][1]['altitude_m'], 11278)
+        self.assertEqual(data['points'][1]['speed_kmh'], 896)
+
+    def test_missing_intervals_and_projection(self):
+        self.raw[-1]['timestamp'] = '2024-05-01T17:15:00Z'
+        self.flight['track_data'] = json.dumps(self.raw + [dict(self.raw[1], timestamp='2024-05-01T16:00:00Z', update_type='TP')])
+        data = self.request().get_json()
+        self.assertEqual(data['status'], 'partial')
+        self.assertEqual(data['gaps'], [{'index': 2, 'seconds': 7200}])
+
+    def test_stale_or_malformed_legacy_recordings(self):
+        for change in [dict(date='2024-05-05'), dict(dest_lat=30)]:
+            self.assertIsNone(flight_tracks.cached(dict(self.flight, track_data=json.dumps(self.raw), **change)))
+        for value in ('broken', '{}', '[null, 3, 4]'):
+            self.assertIsNone(flight_tracks.cached(dict(self.flight, track_data=value)))
+
+    def test_refresh_requires_unique_local_day_and_route(self):
+        for candidates in ([dict(self.match, destination={'code':'OTHER'})], [self.match, self.match],
+                           [dict(self.match, scheduled_out='2024-05-02T22:00:00Z')],
+                           [dict(self.match, actual_on=None)]):
+            self.fetch_aeroapi_data.return_value = candidates
+            self.assertFalse(self.request('POST').get_json()['refreshed'])
+        self._fetch_track_positions.assert_not_called()
+
+    def test_refresh_stores_raw_units_and_binds_identity(self):
+        data = self.request('POST').get_json()
+        self.assertTrue(data['refreshed'])
+        self._fetch_track_positions.assert_called_once_with('FA-1')
+        sql, args = self.conn.execute.call_args.args
+        self.assertIn('user_id = ?', sql)
+        self.assertEqual(args[1:3], (5, 23))
+        self.flight['track_data'] = args[0]
+        self.assertEqual(self.request().get_json()['points'], data['points'])
+        for key in ['flight_number', 'origin_airport_id', 'dest_airport_id', 'date']:
+            self.assertIsNone(flight_tracks.cached(dict(self.flight, **{key:'changed'})))
+
+    def test_refresh_failure_does_not_replace_existing_recording(self):
+        self.flight['track_data'] = json.dumps(self.raw)
+        for replacement in ([], self.raw[:2], [*self.raw[:2],dict(self.raw[-1],timestamp='2024-05-01T16:00:00Z')]):
+            self._fetch_track_positions.return_value = replacement
+            self.assertEqual(self.request('POST').get_json()['status'], 'recorded')
+        self.conn.execute.assert_not_called()
+
+    def test_arrival_reuses_existing_match_and_skips_existing_recording(self):
+        app._archive_arrival_track(23, 5, self.match)
+        self.flight['track_data'] = self.conn.execute.call_args.args[1][0]
+        app._archive_arrival_track(23, 5, self.match)
+        self._fetch_track_positions.assert_called_once_with('FA-1')
+        self.fetch_aeroapi_data.assert_not_called()
+
+    def test_concurrent_change_is_not_reported_as_saved(self):
+        self.conn.execute.return_value.rowcount = 0
+        self.assertFalse(self.request('POST').get_json()['refreshed'])
+
+    def test_failed_provider_keeps_previous_and_reports_failure(self):
+        self.flight['track_data'] = json.dumps(self.raw)
+        self._fetch_track_positions.side_effect = TimeoutError()
+        data = self.request('POST').get_json()
+        self.assertEqual(data['status'], 'recorded')
+        self.assertTrue(data['lookup_failed'])
+        self.conn.execute.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

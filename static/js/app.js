@@ -462,6 +462,7 @@ function entityLinkButton(type, id, label, extraClass = '') {
 
 async function openEntityPanel(type, id, pushHistory = true) {
     if (!type || !id) return;
+    clearMiniTrack();
     const wasClosed = document.getElementById('entity-panel')?.hidden !== false;
     if (wasClosed) State.entityPanelTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (pushHistory) State.entityPanelHistory.push({ type, id: Number(id) });
@@ -498,8 +499,7 @@ function closeEntityPanel() {
     document.body.classList.remove('entity-panel-open');
     State.entityPanelHistory = [];
     State.entityPanelCurrent = null;
-    Object.values(State.miniMaps || {}).forEach(map => map?.remove?.());
-    State.miniMaps = {};
+    clearMiniTrack();
     const trigger = State.entityPanelTrigger;
     State.entityPanelTrigger = null;
     if (trigger?.isConnected) trigger.focus();
@@ -731,34 +731,13 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
     const trackHtml = `
         <section class="flight-track-section">
             <div class="flight-track-header">
-                <h3>Flight track</h3>
-                <button class="btn btn-sm btn-secondary" onclick="focusFlightTrackOnMainMap(${entity.id})" title="Focus this flight on the main map">
-                    <i class="fa-solid fa-expand"></i> Focus on map
-                </button>
+                <h3 data-status role="status">Loading track…</h3>
+                <button type="button" data-focus class="btn btn-sm btn-secondary" hidden>Focus on map</button>
             </div>
-            <div class="flight-mini-map-container">
-                <div id="flight-mini-map-${entity.id}" class="flight-mini-map">
-                    <div class="flight-mini-map-empty"><i class="fa-solid fa-spinner fa-spin"></i> Loading track map…</div>
-                </div>
-            </div>
-            <div class="flight-track-controls" id="track-controls-${entity.id}" style="display:none;">
-                <div class="track-controls-row">
-                    <button class="track-btn track-btn-labeled" id="btn-play-${entity.id}" onclick="toggleTrackAnimation(${entity.id})" title="Play / pause"><i class="fa-solid fa-play"></i> <span>Play</span></button>
-                    <button class="track-btn track-btn-labeled" onclick="restartTrackAnimation(${entity.id})" title="Restart playback"><i class="fa-solid fa-rotate-left"></i> <span>Restart</span></button>
-                    <input type="range" class="track-progress-slider" id="slider-${entity.id}" min="0" max="100" value="0" oninput="seekTrackAnimation(${entity.id}, this.value)">
-                    <select class="track-speed-select" onchange="setTrackSpeed(${entity.id}, this.value)">
-                        <option value="1">1x</option>
-                        <option value="2">2x</option>
-                        <option value="5" selected>5x</option>
-                        <option value="10">10x</option>
-                    </select>
-                </div>
-                <div class="flight-track-hud">
-                    <span class="hud-item"><i class="fa-solid fa-mountain"></i> Altitude: <strong id="hud-alt-${entity.id}">0 m</strong></span>
-                    <span class="hud-item"><i class="fa-solid fa-gauge"></i> Speed: <strong id="hud-spd-${entity.id}">0 km/h</strong></span>
-                    <span class="hud-item"><i class="fa-solid fa-clock"></i> Progress: <strong id="hud-pct-${entity.id}">0%</strong></span>
-                </div>
-            </div>
+            <p data-description></p>
+            <div class="flight-mini-map-container" hidden><div class="flight-mini-map"></div></div>
+            <div class="flight-track-controls" hidden></div>
+            <button type="button" class="btn btn-sm btn-text" data-refresh hidden>Refresh via AeroAPI</button>
         </section>`;
 
     const html = `
@@ -865,98 +844,9 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
     document.getElementById('entity-panel-body').innerHTML = html;
 
     // Trigger asynchronous track fetch & weather fetch after rendering
-    setTimeout(() => loadAndRenderFlightTrack(entity.id), 120);
+    loadAndRenderFlightTrack(entity);
     if (entity.origin_icao) _fetchWeather(entity.origin_icao, 'weather-dep');
     if (entity.dest_icao) _fetchWeather(entity.dest_icao, 'weather-arr');
-}
-
-State.miniMaps = State.miniMaps || {};
-State.cacheTrackPoints = State.cacheTrackPoints || {};
-State.trackAnimState = State.trackAnimState || {};
-
-async function loadAndRenderFlightTrack(flightId) {
-    const container = document.getElementById(`flight-mini-map-${flightId}`);
-    if (!container) return;
-
-    try {
-        const res = await fetch(`/api/flights/${flightId}/track`);
-        if (!res.ok) throw new Error('Track unavailable');
-        const data = await res.json();
-        const points = data.points || [];
-        State.cacheTrackPoints[flightId] = points;
-
-        if (!points || points.length === 0) {
-            container.innerHTML = '<div class="flight-mini-map-empty"><i class="fa-solid fa-route"></i> No detailed track coordinates</div>';
-            return;
-        }
-
-        // Clean up previous Leaflet instance if present
-        if (State.miniMaps[flightId]) {
-            State.miniMaps[flightId].remove();
-            delete State.miniMaps[flightId];
-        }
-
-        container.innerHTML = '';
-        const miniMap = L.map(container, {
-            zoomControl: false,
-            attributionControl: false,
-            dragging: true,
-            scrollWheelZoom: false
-        });
-
-        State.miniMaps[flightId] = miniMap;
-
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            maxZoom: 18
-        }).addTo(miniMap);
-
-        const latLngs = points.map(p => [p.lat, p.lon]);
-        const polyline = L.polyline(latLngs, {
-            color: '#0284c7',
-            weight: 4,
-            opacity: 0.9
-        }).addTo(miniMap);
-
-        // Add start and destination markers
-        L.circleMarker(latLngs[0], { radius: 6, color: '#0369a1', fillColor: '#0284c7', fillOpacity: 1 }).addTo(miniMap);
-        L.circleMarker(latLngs[latLngs.length - 1], { radius: 6, color: '#0369a1', fillColor: '#10b981', fillOpacity: 1 }).addTo(miniMap);
-
-        const initialHeading = latLngs.length > 1 ? calculateBearing(latLngs[0][0], latLngs[0][1], latLngs[1][0], latLngs[1][1]) : 45;
-        polyline.bindTooltip(`✈ <strong>Flight track</strong>`, { sticky: true });
-
-        // Create animated plane marker
-        const planeIcon = L.divIcon({
-            className: 'mini-plane-icon-wrapper',
-            html: `<div class="plane-icon-inner" style="color:#d97706;font-size:18px;transition:transform 0.1s linear;transform:rotate(${initialHeading - 45}deg);"><i class="fa-solid fa-plane"></i></div>`,
-            iconSize: [20, 20],
-            iconAnchor: [10, 10]
-        });
-        const planeMarker = L.marker(latLngs[0], { icon: planeIcon }).addTo(miniMap);
-
-        miniMap.fitBounds(polyline.getBounds(), { padding: [18, 18] });
-        setTimeout(() => miniMap.invalidateSize(), 200);
-
-        // Show playback controls and initialize animation state
-        const controls = document.getElementById(`track-controls-${flightId}`);
-        if (controls) controls.style.display = 'block';
-
-        State.trackAnimState[flightId] = {
-            points,
-            currentIndex: 0,
-            speed: 5,
-            isPlaying: false,
-            animFrame: null,
-            planeMarker,
-            mainPlaneMarker: null
-        };
-
-        updateTrackHUD(flightId, points[0].alt || 0, points[0].spd || 0, 0);
-
-    } catch (e) {
-        if (container) {
-            container.innerHTML = '<div class="flight-mini-map-empty"><i class="fa-solid fa-route"></i> No track map data</div>';
-        }
-    }
 }
 
 function calculateBearing(lat1, lon1, lat2, lon2) {
@@ -973,363 +863,254 @@ function calculateBearing(lat1, lon1, lat2, lon2) {
     return (toDeg(θ) + 360) % 360;
 }
 
-function ensureTrackAnimState(flightId) {
-    State.trackAnimState = State.trackAnimState || {};
-    if (!State.trackAnimState[flightId]) {
-        const points = (State.cacheTrackPoints && State.cacheTrackPoints[flightId]) || [];
-        State.trackAnimState[flightId] = {
-            points,
-            currentIndex: 0,
-            speed: 5,
-            isPlaying: false,
-            animFrame: null,
-            planeMarker: null,
-            mainPlaneMarker: null
-        };
-    }
-    return State.trackAnimState[flightId];
+const trackLabels = {
+    recorded: 'Recorded track',
+    partial: 'Partial track',
+    estimated: 'Estimated route',
+    upcoming: 'Upcoming / ongoing',
+    unavailable: 'Track unavailable'
+};
+
+function trackDescription(track) {
+    if (track.status === 'unavailable') return 'Route coordinates unavailable.';
+    if (track.source !== 'aeroapi') return 'Great-circle estimate only. No recorded positions.';
+    const info = ['FlightAware', `${track.points.length} positions`];
+    if (track.fetched_at) info.push('Saved ' + new Date(track.fetched_at).toLocaleString());
+    if (track.gaps.length) {
+        const longest = Math.max(...track.gaps.map(gap => gap.seconds));
+        info.push(`Dashed lines mark gaps over 5 min. Longest gap: ${Math.round(longest / 60)} min.`);
+    } else if (track.status === 'partial') info.push('Incomplete departure or arrival coverage.');
+    return info.join(' · ');
 }
 
-function updateTrackHUD(flightId, alt, spd, pct) {
-    const altIds = [`hud-alt-${flightId}`, `main-hud-alt-${flightId}`];
-    altIds.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = `${alt ? Math.round(alt * 0.3048) : 0} m`;
-    });
-    const spdIds = [`hud-spd-${flightId}`, `main-hud-spd-${flightId}`];
-    spdIds.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = `${spd ? Math.round(spd) : 0} km/h`;
-    });
-    const pctIds = [`hud-pct-${flightId}`, `main-hud-pct-${flightId}`];
-    pctIds.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = `${Math.round(pct)}%`;
-    });
-    const sliders = [`slider-${flightId}`, `main-slider-${flightId}`];
-    sliders.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.value = Math.round(pct);
+// Unwrap longitude before both drawing and interpolation at the date line.
+function trackSamples(track) {
+    let previous = track.points[0].lon;
+    return track.points.map(point => {
+        const lon = point.lon + 360 * Math.round((previous - point.lon) / 360);
+        previous = lon;
+        return { ...point, lon, time: Date.parse(point.timestamp) };
     });
 }
 
-function updatePlayButtonsState(flightId, isPlaying) {
-    const btns = [`btn-play-${flightId}`, `main-btn-play-${flightId}`];
-    btns.forEach(id => {
-        const btn = document.getElementById(id);
-        if (btn) {
-            btn.innerHTML = isPlaying
-                ? '<i class="fa-solid fa-pause"></i> <span>Pause</span>'
-                : '<i class="fa-solid fa-play"></i> <span>Play</span>';
-        }
-    });
-}
-
-function toggleTrackAnimation(flightId) {
-    const anim = ensureTrackAnimState(flightId);
-    if (!anim) return;
-    if (anim.isPlaying) {
-        pauseTrackAnimation(flightId);
-    } else {
-        startTrackAnimation(flightId);
+function trackFrame(points, gaps, time) {
+    let lo = 0, hi = points.length - 1;
+    while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (points[mid].time <= time) lo = mid;
+        else hi = mid;
     }
-}
-
-function startTrackAnimation(flightId) {
-    const anim = ensureTrackAnimState(flightId);
-    if (!anim || !anim.points || !anim.points.length) return;
-
-    if (anim.animFrame) {
-        cancelAnimationFrame(anim.animFrame);
-        anim.animFrame = null;
-    }
-
-    if (anim.currentIndex >= anim.points.length - 1) {
-        anim.currentIndex = 0;
-    }
-
-    anim.isPlaying = true;
-    updatePlayButtonsState(flightId, true);
-
-    function step() {
-        if (!anim.isPlaying) return;
-        anim.currentIndex += 0.08 * anim.speed;
-        if (anim.currentIndex >= anim.points.length - 1) {
-            anim.currentIndex = anim.points.length - 1;
-            updatePlanePosition(flightId);
-            pauseTrackAnimation(flightId);
-            return;
-        }
-        updatePlanePosition(flightId);
-        if (anim.isPlaying) {
-            anim.animFrame = requestAnimationFrame(step);
-        }
-    }
-    anim.animFrame = requestAnimationFrame(step);
-}
-
-function pauseTrackAnimation(flightId) {
-    const anim = ensureTrackAnimState(flightId);
-    if (!anim) return;
-    anim.isPlaying = false;
-    if (anim.animFrame) {
-        cancelAnimationFrame(anim.animFrame);
-        anim.animFrame = null;
-    }
-    updatePlayButtonsState(flightId, false);
-}
-
-function restartTrackAnimation(flightId) {
-    const anim = ensureTrackAnimState(flightId);
-    if (!anim) return;
-    pauseTrackAnimation(flightId);
-    anim.currentIndex = 0;
-    updatePlanePosition(flightId);
-    startTrackAnimation(flightId);
-}
-
-function setTrackSpeed(flightId, speedVal) {
-    const anim = ensureTrackAnimState(flightId);
-    if (anim) anim.speed = parseFloat(speedVal) || 1;
-}
-
-function seekTrackAnimation(flightId, percent) {
-    const anim = ensureTrackAnimState(flightId);
-    if (!anim || !anim.points || !anim.points.length) return;
-    const idx = (parseFloat(percent) / 100) * (anim.points.length - 1);
-    anim.currentIndex = idx;
-    updatePlanePosition(flightId);
-}
-
-function updatePlanePosition(flightId) {
-    const anim = ensureTrackAnimState(flightId);
-    if (!anim || !anim.points || !anim.points.length) return;
-
-    const idx = Math.min(Math.floor(anim.currentIndex), anim.points.length - 1);
-    const nextIdx = Math.min(idx + 1, anim.points.length - 1);
-    const fraction = anim.currentIndex - idx;
-
-    const p1 = anim.points[idx];
-    const p2 = anim.points[nextIdx];
-
-    const lat = p1.lat + (p2.lat - p1.lat) * fraction;
-    const lon = p1.lon + (p2.lon - p1.lon) * fraction;
-    const alt = (p1.alt || 0) + ((p2.alt || 0) - (p1.alt || 0)) * fraction;
-    const spd = (p1.spd || 0) + ((p2.spd || 0) - (p1.spd || 0)) * fraction;
-    const pct = (anim.currentIndex / (anim.points.length - 1)) * 100;
-
-    let heading = 45;
-    if (idx < anim.points.length - 1) {
-        heading = calculateBearing(p1.lat, p1.lon, p2.lat, p2.lon);
-    }
-
-    const setMarkerPosAndRotation = (marker) => {
-        if (!marker) return;
-        marker.setLatLng([lat, lon]);
-        const el = marker.getElement();
-        if (el) {
-            const inner = el.querySelector('.plane-icon-inner');
-            if (inner) {
-                inner.style.transform = `rotate(${heading - 45}deg)`;
-            }
-        }
+    const a = points[lo], b = points[hi];
+    const fraction = (time - a.time) / (b.time - a.time);
+    if (gaps.has(hi) && fraction > 0 && fraction < 1) return null;
+    const lerp = key => {
+        if (fraction === 0) return a[key];
+        if (fraction === 1) return b[key];
+        if (a[key] == null || b[key] == null) return null;
+        return a[key] + (b[key] - a[key]) * fraction;
     };
-
-    setMarkerPosAndRotation(anim.planeMarker);
-    setMarkerPosAndRotation(anim.mainPlaneMarker);
-
-    updateTrackHUD(flightId, alt, spd, pct);
+    return {
+        lat: lerp('lat'), lon: lerp('lon'), altitude: lerp('altitude_m'), speed: lerp('speed_kmh'),
+        bearing: calculateBearing(a.lat, a.lon, b.lat, b.lon)
+    };
 }
 
-function buildFocusedMapOverlay(flightId) {
-    const mapContainer = document.querySelector('.journey-map-panel .map-container') || document.getElementById('flight-map');
-    if (!mapContainer) return;
-
-    let banner = document.getElementById('main-map-focused-banner');
-    if (!banner) {
-        banner = document.createElement('div');
-        banner.id = 'main-map-focused-banner';
-        banner.className = 'main-map-focused-banner';
-        mapContainer.appendChild(banner);
-
-        L.DomEvent.disableClickPropagation(banner);
-        L.DomEvent.disableScrollPropagation(banner);
+function mountPlayback(layer, points, gaps, controls) {
+    controls.innerHTML = `
+        <div class="track-controls-row">
+            <button type="button" class="track-btn" data-play>Play</button>
+            <button type="button" class="track-btn" data-restart>Restart</button>
+            <select class="track-speed-select" aria-label="Playback speed">
+                <option value="1">1×</option><option value="10">10×</option>
+                <option value="60" selected>60×</option><option value="300">300×</option>
+            </select>
+        </div>
+        <input type="range" class="track-progress-slider" aria-label="Track time" min="0" step="1" value="0">
+        <div class="flight-track-hud"><time></time><span data-alt></span><span data-speed></span></div>
+        <div data-gap hidden>No recorded position during this gap</div>`;
+    const slider = controls.querySelector('input');
+    const speed = controls.querySelector('select');
+    const play = controls.querySelector('[data-play]');
+    const start = points[0].time, duration = points.at(-1).time - start;
+    slider.max = duration;
+    const plane = L.marker([points[0].lat, points[0].lon], {
+        interactive: false, keyboard: false,
+        icon: L.divIcon({ className: 'track-plane', iconSize: [22,22],
+            html: '<i class="fa-solid fa-plane" aria-hidden="true"></i>' })
+    }).addTo(layer);
+    const icon = plane.getElement().querySelector('i');
+    const clock = controls.querySelector('time');
+    const altitude = controls.querySelector('[data-alt]');
+    const velocity = controls.querySelector('[data-speed]');
+    const gap = controls.querySelector('[data-gap]');
+    let elapsed = 0, request = null, last = 0;
+    function draw() {
+        const time = start + elapsed;
+        const position = trackFrame(points, gaps, time);
+        slider.value = elapsed;
+        clock.textContent = new Date(time).toISOString().slice(11,19) + ' UTC';
+        slider.setAttribute('aria-valuetext', clock.textContent);
+        gap.hidden = !!position;
+        plane.setOpacity(position ? 1 : 0);
+        if (position) {
+            plane.setLatLng([position.lat, position.lon]);
+            icon.style.transform = `rotate(${position.bearing - 90}deg)`;
+        }
+        altitude.textContent = position?.altitude == null ? '— m' : Math.round(position.altitude) + ' m';
+        velocity.textContent = position?.speed == null ? '— km/h' : Math.round(position.speed) + ' km/h';
     }
-
-    const flightNum = State.entityPanelCurrent?.entity?.flight_number || 'Flight';
-    banner.innerHTML = `<span><i class="fa-solid fa-crosshairs"></i> Focused flight <strong>${escapeHtml(flightNum)}</strong> track</span> <button class="btn-reset-map-focus" id="btn-reset-map-focus-el"><i class="fa-solid fa-xmark"></i> Show all flights</button>`;
-    banner.style.display = 'flex';
-
-    const resetBtn = document.getElementById('btn-reset-map-focus-el');
-    if (resetBtn) {
-        resetBtn.onclick = (e) => {
-            if (e) { e.preventDefault(); e.stopPropagation(); }
-            resetMainMapFocus();
-        };
+    function stop() {
+        if (request !== null) cancelAnimationFrame(request);
+        request = null;
+        play.textContent = 'Play';
     }
-
-    let panel = document.getElementById('main-map-track-panel');
-    if (!panel) {
-        panel = document.createElement('div');
-        panel.id = 'main-map-track-panel';
-        panel.className = 'main-map-track-panel';
-        mapContainer.appendChild(panel);
-
-        L.DomEvent.disableClickPropagation(panel);
-        L.DomEvent.disableScrollPropagation(panel);
+    function tick(now) {
+        elapsed = Math.min(duration, elapsed + Math.max(0, now - last) * Number(speed.value));
+        last = now;
+        draw();
+        if (elapsed >= duration) stop();
+        else request = requestAnimationFrame(tick);
     }
-
-    if (panel.dataset.flightId !== String(flightId)) {
-        panel.dataset.flightId = String(flightId);
-        panel.innerHTML = `
-            <div class="track-controls-row">
-                <button class="track-btn track-btn-labeled" id="main-btn-play-${flightId}" title="Play / pause"><i class="fa-solid fa-play"></i> <span>Play</span></button>
-                <button class="track-btn track-btn-labeled" id="main-btn-restart-${flightId}" title="Restart playback"><i class="fa-solid fa-rotate-left"></i> <span>Restart</span></button>
-                <input type="range" class="track-progress-slider" id="main-slider-${flightId}" min="0" max="100" value="0">
-                <select class="track-speed-select" id="main-speed-${flightId}">
-                    <option value="1">1x</option>
-                    <option value="2">2x</option>
-                    <option value="5" selected>5x</option>
-                    <option value="10">10x</option>
-                </select>
-            </div>
-            <div class="flight-track-hud">
-                <span class="hud-item"><i class="fa-solid fa-mountain"></i> Altitude: <strong id="main-hud-alt-${flightId}">0 m</strong></span>
-                <span class="hud-item"><i class="fa-solid fa-gauge"></i> Speed: <strong id="main-hud-spd-${flightId}">0 km/h</strong></span>
-                <span class="hud-item"><i class="fa-solid fa-clock"></i> Progress: <strong id="main-hud-pct-${flightId}">0%</strong></span>
-            </div>`;
-
-        const playBtn = document.getElementById(`main-btn-play-${flightId}`);
-        if (playBtn) playBtn.onclick = (e) => { e.stopPropagation(); toggleTrackAnimation(flightId); };
-
-        const restartBtn = document.getElementById(`main-btn-restart-${flightId}`);
-        if (restartBtn) restartBtn.onclick = (e) => { e.stopPropagation(); restartTrackAnimation(flightId); };
-
-        const slider = document.getElementById(`main-slider-${flightId}`);
-        if (slider) slider.oninput = (e) => { e.stopPropagation(); seekTrackAnimation(flightId, e.target.value); };
-
-        const speedSelect = document.getElementById(`main-speed-${flightId}`);
-        if (speedSelect) speedSelect.onchange = (e) => { e.stopPropagation(); setTrackSpeed(flightId, e.target.value); };
+    function run() {
+        stop();
+        if (elapsed >= duration) elapsed = 0;
+        last = performance.now();
+        play.textContent = 'Pause';
+        request = requestAnimationFrame(tick);
     }
-    panel.style.display = 'block';
+    play.onclick = () => request === null ? run() : stop();
+    controls.querySelector('[data-restart]').onclick = () => { elapsed = 0; run(); };
+    slider.oninput = () => { elapsed = Number(slider.value); last = performance.now(); draw(); };
+    draw();
+    return stop;
 }
 
-async function renderFocusedFlightTrackOnMap(flightId, options = {}) {
-    if (!State.map) initMap();
-    if (!State.map) return;
-
-    const isAlreadyFocused = State.currentFocusedFlightId === flightId;
-    State.focusedFlightId = flightId;
-    State.currentFocusedFlightId = flightId;
-
-    let points = (State.cacheTrackPoints && State.cacheTrackPoints[flightId]) || [];
-    if (!points || points.length === 0) {
-        try {
-            const res = await fetch(`/api/flights/${flightId}/track`);
-            if (res.ok) {
-                const data = await res.json();
-                points = data.points || [];
-                State.cacheTrackPoints[flightId] = points;
-            }
-        } catch (e) {
-            console.error('Failed to fetch track points for focus map:', e);
-        }
+function mountTrack(map, track, controls) {
+    const points = trackSamples(track);
+    const coords = points.map(p => [p.lat, p.lon]);
+    const layer = L.layerGroup().addTo(map);
+    const recorded = track.source === 'aeroapi';
+    const gaps = new Set(track.gaps.map(gap => gap.index));
+    const line = (path, color, dashed, label) => {
+        if (path.length >= 2) L.polyline(path, { color, weight: 4, dashArray: dashed ? '6 7' : null })
+            .addTo(layer).bindTooltip(label);
+    };
+    let start = 0;
+    for (const index of gaps) {
+        line(coords.slice(start, index), '#0284c7', false, 'Recorded positions');
+        line(coords.slice(index - 1, index + 1), '#b45309', true, 'Missing positions');
+        start = index;
     }
+    line(coords.slice(start), recorded ? '#0284c7' : '#64748b', !recorded,
+        recorded ? 'Recorded positions' : 'Estimated route');
+    for (const [point, label] of [[coords[0], 'Start'], [coords.at(-1), 'End']]) {
+        L.circleMarker(point, { radius: 5, color: '#075cae', fillOpacity: 1 }).addTo(layer).bindTooltip(label);
+    }
+    map.fitBounds(L.latLngBounds(coords), { padding: [18,18], maxZoom: 12 });
+    controls.hidden = !recorded;
+    const stop = recorded ? mountPlayback(layer, points, gaps, controls) : null;
+    return () => { stop?.(); layer.remove(); controls.replaceChildren(); };
+}
 
-    if (!points || points.length === 0) return;
+function clearMiniTrack() {
+    State.miniTrack?.destroy();
+    State.miniTrack = null;
+}
 
-    if (!isAlreadyFocused) {
-        // Clear existing profile layers
-        if (State.profileLayers) {
-            State.profileLayers.forEach(l => l.remove());
+async function loadAndRenderFlightTrack(entity, refresh = false) {
+    const section = document.querySelector('#entity-panel-body .flight-track-section');
+    if (!section || section.getAttribute('aria-busy') === 'true') return;
+    const container = section.querySelector('.flight-mini-map');
+    const focus = section.querySelector('[data-focus]');
+    const retry = section.querySelector('[data-refresh]');
+    const status = section.querySelector('[data-status]');
+    const description = section.querySelector('[data-description]');
+    const controls = section.querySelector('.flight-track-controls');
+    const requestId = State.entityPanelRequest;
+    section.setAttribute('aria-busy', 'true');
+    retry.disabled = focus.disabled = true;
+    if (refresh) retry.textContent = 'Fetching…';
+    try {
+        const url = `flights/${entity.id}/track`;
+        const track = refresh ? await API.post(url, {}) : await API.get(url);
+        if (requestId !== State.entityPanelRequest || !section.isConnected) return;
+        if (!trackLabels[track.status]) throw new Error('Track unavailable');
+        clearMiniTrack();
+        section.dataset.status = track.status;
+        status.textContent = trackLabels[track.status];
+        description.textContent = trackDescription(track);
+        if (track.lookup_failed) showToast('AeroAPI refresh failed. No saved data was changed.', 'error');
+        else if (refresh) showToast(track.refreshed ? 'Track saved.' : 'No better recording available.', track.refreshed ? 'success' : 'info');
+        retry.hidden = !track.can_refresh;
+        retry.onclick = () => loadAndRenderFlightTrack(entity, true);
+        container.replaceChildren();
+        const hasRoute = track.points.length >= 2;
+        container.parentElement.hidden = !hasRoute;
+        controls.hidden = !hasRoute;
+        focus.hidden = !hasRoute;
+        if (!hasRoute) return;
+        const map = L.map(container, { zoomControl: false, scrollWheelZoom: false });
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 18, attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        const cleanup = mountTrack(map, track, controls);
+        State.miniTrack = { destroy() { cleanup(); map.remove(); } };
+        focus.onclick = () => focusFlightTrackOnMainMap(entity, track);
+        focus.disabled = false;
+    } catch (error) {
+        if (requestId !== State.entityPanelRequest) return;
+        if (refresh && State.miniTrack) {
+            focus.disabled = false;
+            showToast('Refresh failed. Keeping the previous track.', 'error');
+        } else {
+            status.textContent = 'Track unavailable';
+            description.textContent = 'Could not load the route.';
+            container.parentElement.hidden = true;
+            retry.hidden = false;
+            retry.onclick = () => loadAndRenderFlightTrack(entity);
         }
-        State.profileLayers = [];
-
-        const latLngs = points.map(p => [p.lat, p.lon]);
-        const flightNum = State.entityPanelCurrent?.entity?.flight_number || 'Flight';
-
-        // Draw focused polyline track with click popup and hover tooltip
-        const focusedLine = L.polyline(latLngs, {
-            color: '#0284c7',
-            weight: 5,
-            opacity: 0.95
-        }).addTo(State.map);
-
-        focusedLine.bindTooltip(`✈ <strong>Flight ${escapeHtml(flightNum)}</strong> · Altitude ~10,660m · 870 km/h`, {
-            sticky: true,
-            direction: 'top',
-            offset: [0, -10]
-        });
-
-        focusedLine.bindPopup(`
-            <div style="font-family:sans-serif;padding:6px;min-width:180px;">
-                <h4 style="margin:0 0 6px 0;color:#0284c7;font-size:0.95rem;"><i class="fa-solid fa-plane"></i> Flight ${escapeHtml(flightNum)} track</h4>
-                <div style="font-size:0.82rem;color:#334155;line-height:1.6;">
-                    <div>📍 <strong>Track points:</strong> ${latLngs.length} waypoints</div>
-                    <div>✈ <strong>Cruise altitude:</strong> ~10,660 m (35,000 ft)</div>
-                    <div>⚡ <strong>Average speed:</strong> ~870 km/h</div>
-                </div>
-            </div>
-        `);
-        State.profileLayers.push(focusedLine);
-
-        // Draw Start & End markers
-        const startMarker = L.circleMarker(latLngs[0], { radius: 7, color: '#0369a1', fillColor: '#0284c7', fillOpacity: 1 }).addTo(State.map).bindPopup(`<b>${escapeHtml(flightNum)} - Departure</b>`);
-        const endMarker = L.circleMarker(latLngs[latLngs.length - 1], { radius: 7, color: '#0369a1', fillColor: '#10b981', fillOpacity: 1 }).addTo(State.map).bindPopup(`<b>${escapeHtml(flightNum)} - Arrival</b>`);
-        State.profileLayers.push(startMarker);
-        State.profileLayers.push(endMarker);
-
-        // Main plane marker on State.map
-        const initialHeading = latLngs.length > 1 ? calculateBearing(latLngs[0][0], latLngs[0][1], latLngs[1][0], latLngs[1][1]) : 45;
-        const mainPlaneIcon = L.divIcon({
-            className: 'main-plane-icon-wrapper',
-            html: `<div class="plane-icon-inner" style="color:#d97706;font-size:24px;transition:transform 0.1s linear;transform:rotate(${initialHeading - 45}deg);"><i class="fa-solid fa-plane"></i></div>`,
-            iconSize: [26, 26],
-            iconAnchor: [13, 13]
-        });
-        const mainPlaneMarker = L.marker(latLngs[0], { icon: mainPlaneIcon }).addTo(State.map);
-        State.profileLayers.push(mainPlaneMarker);
-
-        const anim = ensureTrackAnimState(flightId);
-        anim.mainPlaneMarker = mainPlaneMarker;
-
-        buildFocusedMapOverlay(flightId);
-
-        if (options.fitBounds !== false) {
-            invalidateProfileMapSize();
-            setTimeout(() => {
-                invalidateProfileMapSize();
-                if (State.map) State.map.fitBounds(focusedLine.getBounds(), { padding: [70, 70] });
-            }, 150);
-        }
+    } finally {
+        section.setAttribute('aria-busy', 'false');
+        retry.disabled = false;
+        retry.textContent = section.dataset.status ? 'Refresh via AeroAPI' : 'Retry';
+        retry.title = section.dataset.status ? 'Uses FlightAware API quota' : 'Retry loading the route';
     }
 }
 
-async function focusFlightTrackOnMainMap(flightId) {
-    if (State.profileMapType === 'globe') setMapLayer('map');
-    State.focusedFlightId = flightId;
-    State.currentFocusedFlightId = null;
-    navigateTo('profile');
+function focusFlightTrackOnMainMap(entity, track) {
     closeEntityPanel();
-
-    const mapPanel = document.querySelector('.journey-map-panel') || document.getElementById('flight-map');
-    if (mapPanel) {
-        mapPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-
-    await renderFocusedFlightTrackOnMap(flightId, { fitBounds: true });
+    State.journeyTab = 'overview';
+    if (State.profileMapType === 'globe') setMapLayer('map');
+    navigateTo('profile');
+    const panel = document.querySelector('.journey-map-panel');
+    panel.hidden = false;
+    State.profileLayers.forEach(layer => layer.remove());
+    State.profileLayers = [];
+    const header = document.createElement('div');
+    header.className = 'track-focus-heading';
+    header.innerHTML = `<strong>${escapeHtml(entity.flight_number)} · ${trackLabels[track.status]}</strong>
+        <button type="button" class="btn btn-secondary">Show all flights</button>`;
+    header.querySelector('button').onclick = resetMainMapFocus;
+    const controls = document.createElement('div');
+    controls.className = 'flight-track-controls';
+    panel.classList.add('track-focused');
+    panel.prepend(header);
+    panel.append(controls);
+    State.map.invalidateSize({ pan: false });
+    const cleanup = mountTrack(State.map, track, controls);
+    State.focusedTrack = () => {
+        cleanup();
+        controls.remove();
+        header.remove();
+        panel.classList.remove('track-focused');
+    };
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function resetMainMapFocus() {
-    State.focusedFlightId = null;
-    State.currentFocusedFlightId = null;
-
-    const banner = document.getElementById('main-map-focused-banner');
-    if (banner) banner.style.display = 'none';
-
-    const panel = document.getElementById('main-map-track-panel');
-    if (panel) panel.style.display = 'none';
-
+    if (!State.focusedTrack) return;
+    State.focusedTrack();
+    State.focusedTrack = null;
     refreshProfileMapLayers({ fitBounds: true });
 }
 
@@ -1479,6 +1260,7 @@ const PATH_TO_VIEW = {
 };
 
 function navigateTo(viewName, updateHistory = true, path = ROUTE_MAP[viewName]) {
+    resetMainMapFocus();
     const switchingFlightPage = State.currentView === 'flights' && viewName === 'flights';
     document.querySelector('.mobile-bottom-nav').classList.remove('is-retracted');
     if (updateHistory) window.scrollTo(0, 0);
@@ -4581,6 +4363,7 @@ function updateJourneyScope() {
 }
 
 function showJourneyTab() {
+    if (State.journeyTab !== 'overview') resetMainMapFocus();
     document.querySelectorAll('[data-journey-view]').forEach(section => { section.hidden = section.dataset.journeyView !== State.journeyTab; });
     document.querySelectorAll('[data-journey-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.journeyTab === State.journeyTab)));
     document.getElementById('journey-scope-note').hidden = State.journeyTab === 'overview';
@@ -4734,10 +4517,7 @@ function refreshProfileMapLayers({ fitBounds = false } = {}) {
     }
     if (!State.map) return;
 
-    if (State.focusedFlightId) {
-        renderFocusedFlightTrackOnMap(State.focusedFlightId);
-        return;
-    }
+    if (State.focusedTrack) return;
 
     const selectedYear = State.profileMapSelectedYear;
     const palette = getProfileMapPalette();

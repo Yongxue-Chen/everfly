@@ -3273,69 +3273,23 @@ th[onclick] {
     gap: 4px;
 }
 
-/* Floating Focus Banner on Main Map */
-.main-map-focused-banner {
-    position: absolute;
-    top: 16px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 1000;
-    background: rgba(15, 23, 42, 0.9);
-    color: #ffffff;
-    padding: 8px 16px;
-    border-radius: 20px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 0.85rem;
-    backdrop-filter: blur(8px);
-}
-.btn-reset-map-focus {
-    background: #38bdf8;
-    color: #0f172a;
-    border: none;
-    padding: 4px 10px;
-    border-radius: 12px;
-    font-size: 0.78rem;
-    font-weight: 700;
-    cursor: pointer;
-    transition: all 0.15s ease;
-}
-.btn-reset-map-focus:hover {
-    background: #7dd3fc;
-}
-
-/* Floating Track Controls & HUD Panel on Main Map */
-.main-map-track-panel {
-    position: absolute;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 1000;
-    background: rgba(15, 23, 42, 0.92);
-    color: #ffffff;
-    padding: 12px 18px;
-    border-radius: 16px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
-    backdrop-filter: blur(10px);
-    width: 90%;
-    max-width: 460px;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-}
-.main-map-track-panel .flight-track-hud {
-    color: #cbd5e1;
-    border-top-color: rgba(255, 255, 255, 0.15);
-}
-
-/* Plane Icon Styling */
-.plane-icon-inner {
-    color: #d97706;
-    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
-    display: inline-block;
-}
-.plane-icon-inner i {
-    filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.6));
+/* Track status and controls are outside the map so they never cover the path. */
+.flight-track-section [hidden], .flight-track-controls[hidden] { display: none !important; }
+.flight-track-section [data-description] { color: #526781; font-size: .82rem; line-height: 1.5; margin: 6px 0 10px; }
+.flight-track-section[data-status="recorded"] h3 { color: #08745d; }
+.flight-track-section[data-status="partial"] h3, .flight-track-controls [data-gap] { color: #a84b06; }
+.flight-track-section [data-refresh] { margin-top: 6px; }
+.flight-track-controls .track-progress-slider { width: 100%; margin: 8px 0 0; height: 26px; }
+.flight-track-controls .track-speed-select { margin-left: auto; }
+.flight-track-controls .flight-track-hud { flex-wrap: wrap; gap: 6px; font-size: .8rem; }
+.flight-track-controls [data-gap] { margin-top: 6px; font-size: .8rem; }
+.track-plane { color: #bd5200; font-size: 20px; filter: drop-shadow(0 0 2px white); }
+.track-focused :is(.journey-section-heading,.route-status-legend,.map-controls) { display: none; }
+.track-focus-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.track-focus-heading button { flex-shrink: 0; }
+@media (max-width: 768px) {
+    .flight-track-controls :is(button,select), .flight-track-section button { min-height: 44px; }
+    .track-focus-heading { flex-wrap: wrap; }
 }
 
 /* Shared control sizing; chart, map zoom and playback controls keep their own geometry. */

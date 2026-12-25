@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from cryptography.fernet import Fernet
 import database
 import flight_integration
+import flight_tracks
 import seat_reminders
 import sso
 import requests
@@ -2256,7 +2257,7 @@ def fetch_aeroapi_data(ident, start_str, end_str):
     }
     
     try:
-        response = requests.get(url, headers=headers, params=params)
+        response = requests.get(url, headers=headers, params=params, timeout=8)
     except Exception as e:
         raise ValueError(f"Connection Error: {e}")
 
@@ -3564,6 +3565,7 @@ def get_flight_entity(id):
         WHERE f.id = ? AND f.user_id = ?
     ''', (uid, uid, uid, uid, id, uid), one=True)
     if entity:
+        entity.pop('track_data', None)
         entity['flight_aliases'] = _flight_aliases_for_user(database.get_db(), uid, id)
         entity['codeshare_flight_numbers'] = ', '.join(
             alias['flight_number'] for alias in entity['flight_aliases']
@@ -3573,12 +3575,7 @@ def get_flight_entity(id):
 
 
 def generate_geodesic_points(lat1, lon1, lat2, lon2, num_points=40):
-    """
-    Generates a genuine great-circle path between two points -- used only as a fallback
-    when no real ADS-B track is available. The lat/lon are an honest straight line on the
-    sphere, no lateral offsets. alt/spd get a deterministic climb/cruise/descent shape with
-    no randomness or wiggle -- still an estimate, not real telemetry, but at least not noisy.
-    """
+    """Great-circle estimate with no invented telemetry."""
     lat1_r, lon1_r = math.radians(lat1), math.radians(lon1)
     lat2_r, lon2_r = math.radians(lat2), math.radians(lon2)
 
@@ -3588,7 +3585,7 @@ def generate_geodesic_points(lat1, lon1, lat2, lon2, num_points=40):
     ))
 
     if d < 1e-6:
-        return [{'lat': lat1, 'lon': lon1, 'alt': 0, 'spd': 0}]
+        return []
 
     points = []
     for i in range(num_points):
@@ -3602,113 +3599,137 @@ def generate_geodesic_points(lat1, lon1, lat2, lon2, num_points=40):
         lat_i = math.degrees(math.atan2(z, math.sqrt(x ** 2 + y ** 2)))
         lon_i = math.degrees(math.atan2(y, x))
 
-        if f < 0.2:
-            alt = int((f / 0.2) * 35000)
-            spd = int(280 + (f / 0.2) * 560)
-        elif f > 0.8:
-            alt = int(((1 - f) / 0.2) * 35000)
-            spd = int(240 + ((1 - f) / 0.2) * 600)
-        else:
-            alt = 35000
-            spd = 870
-
-        points.append({
-            'lat': round(lat_i, 5),
-            'lon': round(lon_i, 5),
-            'alt': alt,
-            'spd': spd,
-        })
+        points.append({'lat': round(lat_i, 5), 'lon': round(lon_i, 5)})
     return points
 
 
-@app.route('/api/flights/<int:id>/track', methods=['GET'])
-@login_required
-def get_flight_track(id):
-    uid = g.user['id']
-    flight = query_db('''
-        SELECT f.id, f.flight_number, f.date, f.track_data,
+def _track_match(flight, candidates):
+    origin = {flight[k] for k in ('origin_code', 'origin_icao') if flight[k]}
+    dest = {flight[k] for k in ('dest_code', 'dest_icao') if flight[k]}
+    # A single date match is insufficient for a multi-leg flight.
+    matches = [f for f in candidates if _candidate_matches_route(f, origin, dest)
+               and flight_matches_departure_local_date(f, str(flight['date']), flight['origin_timezone'])]
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    if match.get('actual_on') or match.get('actual_in'):
+        return match.get('fa_flight_id')
+    return None
+
+
+def _fetch_track_positions(fa_id):
+    key = _get_user_api_key()
+    response = requests.get(f'https://aeroapi.flightaware.com/aeroapi/flights/{fa_id}/track',
+                            headers={'x-apikey': key}, timeout=8)
+    response.raise_for_status()
+    return [
+        dict(lat=p.get('latitude'), lon=p.get('longitude'), alt=p.get('altitude'),
+             spd=p.get('groundspeed'), timestamp=p.get('timestamp'), update_type=p.get('update_type'))
+        for p in response.json().get('positions', []) if isinstance(p, dict)
+    ]
+
+
+def _track_flight(id, uid):
+    return query_db('''
+        SELECT f.id, f.flight_number, f.date, f.track_data, f.std, f.sta, f.atd, f.ata,
+               f.origin_airport_id, f.dest_airport_id,
                oa.lat AS origin_lat, oa.lon AS origin_lon, oa.iata_code AS origin_code,
-               da.lat AS dest_lat, da.lon AS dest_lon, da.iata_code AS dest_code
+               oa.icao_code AS origin_icao, oa.timezone AS origin_timezone,
+               da.lat AS dest_lat, da.lon AS dest_lon, da.iata_code AS dest_code,
+               da.icao_code AS dest_icao, da.timezone AS dest_timezone
         FROM flights f
         LEFT JOIN airports oa ON f.origin_airport_id = oa.id AND oa.user_id = ?
         LEFT JOIN airports da ON f.dest_airport_id = da.id AND da.user_id = ?
         WHERE f.id = ? AND f.user_id = ?
     ''', (uid, uid, id, uid), one=True)
 
+
+def _archive_track(flight, uid, fa_id, previous=None):
+    if not fa_id:
+        return None
+    raw = _fetch_track_positions(fa_id)
+    track = flight_tracks.recording(raw, flight)
+    if not track or (previous and not flight_tracks.can_replace(previous, track)):
+        return None
+    stamp = datetime.now(pytz.utc).isoformat()
+    payload = json.dumps(dict(version=1, identity=flight_tracks.identity(flight),
+                              fa_flight_id=fa_id, fetched_at=stamp, points=raw), allow_nan=False)
+    # A slow response must not replace a newer cache or a different flight.
+    conn = database.get_db()
+    try:
+        cur = conn.execute("""UPDATE flights SET track_data = ? WHERE id = ? AND user_id = ?
+                              AND flight_number = ? AND date = ? AND origin_airport_id = ?
+                              AND dest_airport_id = ? AND track_data <=> ?""",
+                           (payload, flight['id'], uid, flight['flight_number'], flight['date'],
+                            flight['origin_airport_id'], flight['dest_airport_id'], flight['track_data']))
+        conn.commit()
+        if cur.rowcount == 1:
+            return dict(track, fetched_at=stamp)
+    except Exception:
+        conn.rollback()
+        raise
+    return None
+
+
+def _archive_arrival_track(uid, flight_id, candidate):
+    # Reuse the candidate already resolved by the arrival job. A failed
+    # optional download must never fail or reschedule the flight update.
+    try:
+        flight = _track_flight(flight_id, uid)
+        if not flight or not flight['ata'] or flight_tracks.cached(flight):
+            return
+        fa_id = _track_match(flight, [candidate])
+        _archive_track(flight, uid, fa_id)
+    except Exception as exc:
+        current_app.logger.warning('Arrival track unavailable for flight %s (%s)', flight_id, type(exc).__name__)
+
+
+@app.route('/api/flights/<int:id>/track', methods=['GET', 'POST'])
+@login_required
+def get_flight_track(id):
+    uid = g.user['id']
+    flight = _track_flight(id, uid)
     if not flight:
-        return safe_jsonify_error('Flight not found', 404)
+        return jsonify(error='Flight not found'), 404
 
-    # 1. Return cached track_data ONLY if it contains more than 2 points (geodesic curve or real ADS-B)
-    if flight.get('track_data'):
+    now = datetime.now(pytz.utc)
+    done = flight_tracks.completed(flight, now)
+    previous = flight_tracks.cached(flight) if done else None
+    refresh = request.method == 'POST'
+    can_fetch = bool(done and flight['flight_number'] and flight['date']
+                     and (flight['origin_code'] or flight['origin_icao'])
+                     and (flight['dest_code'] or flight['dest_icao'])
+                     and g.user.get('api_key_encrypted'))
+    info = dict(id=id, can_refresh=can_fetch, cached=bool(previous))
+    if previous and not refresh:
+        return jsonify(**info, **previous)
+
+    # Viewing a flight never spends AeroAPI quota. Explicit refresh uses
+    # the same date and airport checks as the scheduled arrival download.
+    lookup_failed = False
+    if can_fetch and refresh:
         try:
-            points = json.loads(flight['track_data'])
-            if points and len(points) > 2:
-                return jsonify({'id': id, 'source': 'cache', 'points': points})
-        except Exception:
-            pass
+            origin_tz = flight['origin_timezone']
+            day = str(flight['date'])
+            window = (build_aeroapi_departure_day_window(day, origin_tz) if origin_tz
+                      else build_aeroapi_unknown_timezone_window(day))
+            ident = flight['flight_number'].replace(' ', '').upper()
+            fa_id = _track_match(flight, fetch_aeroapi_data(ident, *window))
+            track = _archive_track(flight, uid, fa_id, previous)
+            if track:
+                return jsonify(id=id, can_refresh=True, cached=False, refreshed=True, **track)
+        except Exception as exc:
+            lookup_failed = True
+            current_app.logger.warning('Track lookup failed for flight %s (%s)', id, type(exc).__name__)
+    info['lookup_failed'] = lookup_failed
+    if previous:
+        return jsonify(**info, **previous, refreshed=False)
 
-    # 2. Try AeroAPI if API key is configured.
-    # /flights/{id}/track requires AeroAPI's own fa_flight_id (e.g. "RUK192-1785478906-schedule-165p"),
-    # not the plain flight number -- so we must resolve it via a /flights/{ident} lookup first.
-    api_key = _get_user_api_key()
-    points = []
-    if api_key:
-        try:
-            ident = flight['flight_number'].replace(' ', '')
-            fa_flight_id = None
-            try:
-                start_window, end_window = build_aeroapi_unknown_timezone_window(flight['date'])
-                raw_flights = fetch_aeroapi_data(ident, start_window, end_window)
-            except ValueError:
-                raw_flights = []
-            if raw_flights:
-                origin_codes = {flight['origin_code']} if flight.get('origin_code') else set()
-                dest_codes = {flight['dest_code']} if flight.get('dest_code') else set()
-                selection = select_aeroapi_candidate(
-                    raw_flights, flight['date'], None,
-                    origin_codes=origin_codes, dest_codes=dest_codes,
-                )
-                match = selection.get('match') if not selection.get('ambiguous') else None
-                if match:
-                    fa_flight_id = match.get('fa_flight_id')
-
-            if fa_flight_id:
-                resp = requests.get(
-                    f"https://aeroapi.flightaware.com/aeroapi/flights/{fa_flight_id}/track",
-                    headers={'x-apikey': api_key},
-                    timeout=6
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    positions = data.get('positions', [])
-                    for p in positions:
-                        if p.get('latitude') is not None and p.get('longitude') is not None:
-                            points.append({
-                                'lat': float(p['latitude']),
-                                'lon': float(p['longitude']),
-                                'alt': p.get('altitude'),
-                                'spd': p.get('groundspeed'),
-                                'timestamp': p.get('timestamp')
-                            })
-        except Exception as e:
-            current_app.logger.warning(f"AeroAPI track fetch error for flight {id}: {e}")
-
-    # 3. If AeroAPI returned <= 2 points or was unavailable, generate Great Circle geodesic curve!
-    if len(points) <= 2 and flight.get('origin_lat') is not None and flight.get('dest_lat') is not None:
-        points = generate_geodesic_points(
-            float(flight['origin_lat']), float(flight['origin_lon']),
-            float(flight['dest_lat']), float(flight['dest_lon']),
-            num_points=35
-        )
-
-    # Cache high-quality track points in DB
-    if points and len(points) > 2:
-        try:
-            execute_db("UPDATE flights SET track_data = ? WHERE id = ? AND user_id = ?", (json.dumps(points), id, uid))
-        except Exception:
-            pass
-
-    return jsonify({'id': id, 'source': 'live', 'points': points})
+    origin, dest = (flight_tracks.airport(flight, side) for side in ('origin', 'dest'))
+    points = generate_geodesic_points(*origin, *dest, num_points=35) if origin and dest else []
+    status = ('estimated' if done else 'upcoming') if len(points) > 1 else 'unavailable'
+    return jsonify(**info, status=status, source='great_circle' if points else 'none',
+                   points=points, gaps=[], refreshed=False)
 
 
 @app.route('/api/entities/airlines/<int:id>', methods=['GET'])
@@ -3801,6 +3822,7 @@ def get_detailed_flights():
 
     for row in cursor.fetchall():
         item = dict(zip(col_names, row))
+        item.pop('track_data', None)
         item['flight_aliases'] = aliases_by_flight.get(item['id'], [])
         item['codeshare_flight_numbers'] = ', '.join(
             alias['flight_number'] for alias in item['flight_aliases']
@@ -3949,11 +3971,14 @@ def _run_ident_update(flight, f_num_clean, f_date, origin_tz_name, conn, uid, fl
     identity_update = sync_aeroapi_operating_identity(
         conn, uid, flight_id, flight[0], best_match
     )
+    # This internal result is consumed by the scheduler before serialization.
+    track_info = {'_track_candidate': best_match} if refresh and api_ata and best_match.get('fa_flight_id') else {}
     if not update_fields and not identity_update:
-        return {'message': 'No new data or data already exists'}
+        return {'message': 'No new data or data already exists', **track_info}
     conn.commit()
 
     return {
+        **track_info,
         'success': True,
         'fields_updated': len(update_fields) + (2 if identity_update else 0),
         'source': 'ident',
@@ -4260,6 +4285,7 @@ def update_single_flight_from_aeroapi(flight_id, force=False, refresh=False):
             'success': True,
             'fields_updated': sched_result.get('fields_updated', 0) + ident_result.get('fields_updated', 0),
             'source': 'schedules+ident',
+            **({'_track_candidate': ident_result['_track_candidate']} if '_track_candidate' in ident_result else {}),
             'debug_match': ident_result.get('debug_match'),
         }
     return sched_result
@@ -4778,6 +4804,7 @@ def run_due_aeroapi_jobs(limit=10, now_utc=None):
             before = flight_integration.flight_snapshot(conn, uid, flight_id)
             # Jobs refresh schedule/terminal/registration changes too; everTravel reads them as change events.
             result = update_single_flight_from_aeroapi(flight_id, force=False, refresh=True)
+            track_candidate = result.pop('_track_candidate', None)
             summary = json.dumps(result, ensure_ascii=False)[:2000]
             if result.get('success') and before is not None:
                 try:
@@ -4813,6 +4840,8 @@ def run_due_aeroapi_jobs(limit=10, now_utc=None):
                 if result.get('success'):
                     updated += 1
             conn.commit()
+            if job_type == 'post_arrival_fill' and track_candidate:
+                _archive_arrival_track(uid, flight_id, track_candidate)
             processed += 1
     finally:
         g.user = previous_user

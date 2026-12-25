@@ -18,13 +18,21 @@ const fixture = [
         page.on('pageerror', e => errors.push(e.message));
         page.on('dialog', dialog => { nativeDialogs.push({type:dialog.type(),message:dialog.message()}); dialog.dismiss(); });
         let empty = false;
+        let estimated = false;
         const template = fs.readFileSync(path.join(root,'templates/index.html'),'utf8').replace(/{{ user\| tojson \| safe }}/, '{"id":1,"username":"UI Test"}').replace('{{ csrf_token() }}','test');
         await page.route('http://ui.test/**', async route => {
             const pathname = new URL(route.request().url()).pathname;
             if (['/','/flights','/flights/upcoming','/flights/completed'].includes(pathname)) return route.fulfill({contentType:'text/html',body:template});
             if (pathname.startsWith('/static/')) return route.fulfill({contentType:pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'image/png',body:fs.readFileSync(path.join(root,pathname))});
             let data = [];
-            if (pathname === '/api/flights/detailed') data = empty ? [] : fixture;
+            if (pathname === '/api/flights/1/track') data = estimated
+                ? {status:'estimated',source:'great_circle',gaps:[],points:[{lat:40,lon:10},{lat:50,lon:20}]}
+                : {status:'partial',source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
+                    {lat:40,lon:179,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:00:00Z'},
+                    {lat:40,lon:-179,altitude_m:1000,speed_kmh:400,timestamp:'2024-01-01T00:01:00Z'},
+                    {lat:40,lon:-176,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:11:00Z'}
+                ]};
+            else if (pathname === '/api/flights/detailed') data = empty ? [] : fixture;
             else if (pathname === '/api/cities') data = [{id:1,name:'A',country:'China',country_code:'CN'},{id:2,name:'B',country:'UK',country_code:'GB'}];
             else if (pathname === '/api/entities/flights/1') data = {type:'flights',entity:{...fixture[0],airline_id:1,airline_name:'Test Air'},stats:{},related:{}};
             else if (pathname === '/api/entities/airports/1') data = {type:'airports',entity:{id:1,name:'Alpha Airport',iata_code:'AAA',icao_code:'AAAA',city_id:1,country:'China',timezone:'Asia/Shanghai',lat:40,lon:10},stats:{flights:1},related:{flights:[]}};
@@ -373,6 +381,39 @@ const fixture = [
         await page.click('[data-flight-page="upcoming"]');
         await page.reload({waitUntil:'networkidle'});
         assert.deepEqual(await page.locator('.flight-summary-number').allTextContents(),['TEST2']);
+        await page.setViewportSize({width:320,height:740});
+        await page.evaluate(()=>navigateTo('profile'));
+        await page.click('[data-journey-tab="statistics"]');
+        await page.evaluate(()=>openEntityPanel('flights',1));
+        await page.waitForSelector('.flight-track-controls [data-play]');
+        assert.equal(await page.textContent('.flight-track-header h3'),'Partial track');
+        const seek = value => page.locator('.flight-track-section input[type="range"]').evaluate((slider,v)=>{
+            slider.value = v;
+            slider.dispatchEvent(new Event('input'));
+        },value);
+        await seek(30000);
+        assert.equal(await page.textContent('[data-alt]'),'500 m');
+        assert.equal(await page.textContent('[data-speed]'),'200 km/h');
+        await seek(330000);
+        assert.ok(await page.isVisible('[data-gap]'));
+        assert.equal(await page.textContent('[data-alt]'),'— m');
+        assert.equal(await page.locator('.track-plane').evaluate(el=>el.style.opacity),'0');
+        await page.click('[data-focus]');
+        await page.waitForSelector('.track-focused [data-play]');
+        assert.ok(await page.isVisible('#flight-map'));
+        assert.ok((await page.textContent('.track-focus-heading')).includes('TEST1'));
+        assert.ok(await page.evaluate(()=>State.map.getBounds().getEast()-State.map.getBounds().getWest()<60));
+        await page.click('.track-focused [data-play]');
+        await page.click('.track-focus-heading button');
+        assert.equal(await page.locator('.track-focused').count(),0);
+        estimated = true;
+        await page.evaluate(()=>openEntityPanel('flights',1));
+        await page.waitForSelector('[data-status="estimated"]');
+        assert.ok(await page.isHidden('.flight-track-controls'));
+        await page.click('[data-focus]');
+        assert.ok(await page.isHidden('.track-focused .flight-track-controls'));
+        assert.equal(await page.locator('.track-plane').count(),0);
+        await page.click('.track-focus-heading button');
         assert.deepEqual(nativeDialogs,[],'Routine interactions must not use blocking browser dialogs');
         assert.deepEqual(errors,[]);
         console.log('Stage 2 browser checks passed: six widths, tabs, scope, charts, map, metric switch, empty data.');
