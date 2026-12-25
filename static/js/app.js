@@ -737,7 +737,10 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
             <p data-description></p>
             <div class="flight-mini-map-container" hidden><div class="flight-mini-map"></div></div>
             <div class="flight-track-controls" hidden></div>
-            <button type="button" class="btn btn-sm btn-text" data-refresh hidden>Refresh via AeroAPI</button>
+            <button type="button" data-refresh hidden>
+                <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                <span>Refresh via AeroAPI</span>
+            </button>
         </section>`;
 
     const html = `
@@ -1032,14 +1035,19 @@ function bindTrackViewer(map, controls, track, entity, bounds) {
     return () => { close?.(); expand.remove(); };
 }
 
+const playbackSpeeds = [1, 10, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600];
+
+function defaultPlaybackSpeed(durationMs) {
+    return playbackSpeeds.find(rate => durationMs / rate <= 60000) ?? playbackSpeeds.at(-1);
+}
+
 function mountPlayback(layer, points, gaps, controls, metrics) {
     controls.innerHTML = `
         <div class="track-controls-row">
             <button type="button" class="track-btn" data-play>Play</button>
             <button type="button" class="track-btn" data-restart>Restart</button>
             <select class="track-speed-select" aria-label="Playback speed">
-                <option value="1">1×</option><option value="10">10×</option>
-                <option value="60" selected>60×</option><option value="300">300×</option>
+                ${playbackSpeeds.map(rate => `<option value="${rate}">${rate}×</option>`).join('')}
             </select>
         </div>
         <div class="track-timeline">
@@ -1057,6 +1065,7 @@ function mountPlayback(layer, points, gaps, controls, metrics) {
     const speed = controls.querySelector('select');
     const play = controls.querySelector('[data-play]');
     const start = points[0].time, duration = points.at(-1).time - start;
+    speed.value = String(defaultPlaybackSpeed(duration));
     slider.max = duration;
     controls.querySelector('[data-duration]').textContent = formatTrackDuration(duration);
     const elapsedLabel = controls.querySelector('[data-elapsed]');
@@ -1192,7 +1201,8 @@ async function loadAndRenderFlightTrack(entity, refresh = false) {
     const requestId = State.entityPanelRequest;
     section.setAttribute('aria-busy', 'true');
     retry.disabled = focus.disabled = true;
-    if (refresh) retry.textContent = 'Fetching…';
+    const retryLabel = retry.querySelector('span');
+    retryLabel.textContent = refresh ? 'Fetching…' : 'Loading…';
     try {
         const url = `flights/${entity.id}/track`;
         const track = refresh ? await API.post(url, {}) : await API.get(url);
@@ -1247,7 +1257,7 @@ async function loadAndRenderFlightTrack(entity, refresh = false) {
     } finally {
         section.setAttribute('aria-busy', 'false');
         retry.disabled = false;
-        retry.textContent = section.dataset.status ? 'Refresh via AeroAPI' : 'Retry';
+        retryLabel.textContent = section.dataset.status ? 'Refresh via AeroAPI' : 'Retry';
         retry.title = section.dataset.status ? 'Uses FlightAware API quota' : 'Retry loading the route';
     }
 }

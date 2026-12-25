@@ -3278,9 +3278,41 @@ th[onclick] {
 .flight-track-section [data-description] { color: #526781; font-size: .82rem; line-height: 1.5; margin: 6px 0 10px; }
 .flight-track-section[data-status="recorded"] h3 { color: #08745d; }
 .flight-track-section[data-status="partial"] h3, .flight-track-controls [data-gap] { color: #a84b06; }
-.flight-track-section [data-refresh] { margin-top: 6px; }
+.flight-track-section [data-refresh] {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 46px;
+    margin-top: 12px;
+    padding: 10px 14px;
+    border: 1px solid #94b8ee;
+    border-radius: 12px;
+    background: #eaf3ff;
+    color: #174e9e;
+    font: inherit;
+    font-size: .9rem;
+    font-weight: 650;
+    cursor: pointer;
+}
+.flight-track-section [data-refresh]:focus-visible { outline: 3px solid #2873d9; outline-offset: 2px; }
+@media (hover: hover) {
+    .flight-track-section [data-refresh]:enabled:hover { background: #dbeafe; border-color: #5287cc; }
+}
+.flight-track-section [data-refresh]:enabled:active { background: #c5ddff; transform: translateY(1px); }
+.flight-track-section [data-refresh]:disabled { cursor: wait; color: #536b89; background: #f1f5f9; }
+@media (prefers-reduced-motion: no-preference) {
+    .flight-track-section [data-refresh]:disabled i { animation: track-refresh-spin 1s linear infinite; }
+}
+@keyframes track-refresh-spin { to { transform: rotate(360deg); } }
 .flight-track-controls .track-progress-slider { width: 100%; margin: 8px 0 0; height: 26px; }
-.flight-track-controls .track-speed-select { margin-left: auto; }
+.flight-track-controls .track-speed-select {
+    margin-left: auto;
+    width: 108px;
+    font-size: 16px;
+    cursor: pointer;
+}
 .flight-track-controls .flight-track-hud { flex-wrap: wrap; gap: 6px; font-size: .8rem; }
 .flight-track-controls [data-gap] { margin-top: 6px; font-size: .8rem; }
 .track-plane { color: #bd5200; font-size: 20px; filter: drop-shadow(0 0 2px white); }

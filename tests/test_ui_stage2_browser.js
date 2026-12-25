@@ -27,7 +27,7 @@ const fixture = [
             let data = [];
             if (pathname === '/api/flights/1/track') data = estimated
                 ? {status:'estimated',refresh_reason:'history_required',source:'great_circle',gaps:[],points:[{lat:40,lon:10},{lat:50,lon:20}]}
-                : {status:'partial',metrics:{coverage_percent:9.1,covered_seconds:60,duration_seconds:660,sampled_km:171,direct_km:426},source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
+                : {status:'partial',can_refresh:true,metrics:{coverage_percent:9.1,covered_seconds:60,duration_seconds:660,sampled_km:171,direct_km:426},source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
                     {lat:40,lon:179,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:00:00Z'},
                     {lat:40,lon:-179,altitude_m:1000,speed_kmh:400,timestamp:'2024-01-01T00:01:00Z'},
                     {lat:40,lon:-176,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:11:00Z'}
@@ -387,6 +387,15 @@ const fixture = [
         await page.evaluate(()=>openEntityPanel('flights',1));
         await page.waitForSelector('.flight-track-controls [data-play]');
         assert.equal(await page.textContent('.flight-track-header h3'),'Partial track');
+        const refreshButton = page.getByRole('button',{name:'Refresh via AeroAPI'});
+        assert.ok(await refreshButton.isVisible());
+        assert.ok(await refreshButton.evaluate(el=>el.offsetHeight >= 44 && el.offsetWidth >= el.parentElement.clientWidth - 40
+            && getComputedStyle(el).borderStyle === 'solid' && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'));
+        const rate = page.locator('.flight-track-section .track-speed-select');
+        assert.equal(await rate.inputValue(),'30');
+        assert.equal(await page.evaluate(()=>defaultPlaybackSpeed(12*3600000)),900);
+        await rate.selectOption('3600');
+        assert.ok(await rate.evaluate(el=>el.closest('.track-controls-row').offsetHeight <= 48));
         const seek = value => page.locator('.flight-track-section input[type="range"]').evaluate((slider,v)=>{
             slider.value = v;
             slider.dispatchEvent(new Event('input'));
@@ -397,6 +406,7 @@ const fixture = [
         await page.click('.flight-track-section .track-expand');
         const viewer = page.locator('.track-viewer[open]');
         assert.equal(await viewer.locator('.track-plot').count(),2);
+        assert.equal(await viewer.locator('.track-speed-select').inputValue(),'3600');
         assert.equal(await viewer.locator('.track-metrics strong').first().textContent(),'9.1%');
         assert.equal(await viewer.locator('input[type=range]').inputValue(),'30000');
         await viewer.locator('[data-map-only]').click();
