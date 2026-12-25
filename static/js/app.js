@@ -126,7 +126,8 @@ const State = {
         aircraft_models: [],
         flights: []
     },
-    flightSort: { key: 'date', dir: 'desc' },
+    flightPage: 'all',
+    flightSorts: { all: 'date:desc', upcoming: 'date:asc', completed: 'date:desc' },
     flightQuery: '',
     flightHealthOnly: false,
     profileLayers: [],
@@ -1472,19 +1473,20 @@ const ROUTE_MAP = {
 const PATH_TO_VIEW = {
     '/profile': 'profile',
     '/flights': 'flights',
+    '/flights/upcoming': 'flights',
+    '/flights/completed': 'flights',
     '/library': 'datasets'
 };
 
-function navigateTo(viewName, updateHistory = true) {
+function navigateTo(viewName, updateHistory = true, path = ROUTE_MAP[viewName]) {
+    const switchingFlightPage = State.currentView === 'flights' && viewName === 'flights';
+    document.querySelector('.mobile-bottom-nav').classList.remove('is-retracted');
     if (updateHistory) window.scrollTo(0, 0);
     State.currentView = viewName;
 
     // Update URL if needed
-    if (updateHistory && ROUTE_MAP[viewName]) {
-        const newPath = ROUTE_MAP[viewName];
-        if (window.location.pathname !== newPath) {
-            history.pushState({ view: viewName }, '', newPath);
-        }
+    if (updateHistory && path && window.location.pathname !== path) {
+        history.pushState({ view: viewName }, '', path);
     }
 
     // Update Navbar
@@ -1512,7 +1514,12 @@ function navigateTo(viewName, updateHistory = true) {
         loadProfile();
     } else if (viewName === 'flights') {
         document.getElementById('view-flights').style.display = 'block';
-        loadFlights();
+        selectFlightPage(window.location.pathname);
+        if (switchingFlightPage && document.getElementById('flights-table').getAttribute('aria-busy') === 'false') {
+            renderFlights();
+        } else if (!switchingFlightPage) {
+            loadFlights();
+        }
     } else if (viewName === 'datasets') {
         document.getElementById('view-datasets').style.display = 'block';
         loadDataset(State.currentDataset);
@@ -2815,6 +2822,20 @@ async function deleteDatasetItem(id, button = null) {
 }
 
 // --- Flights Logic ---
+function selectFlightPage(path) {
+    document.querySelectorAll('[data-flight-page]').forEach(link => {
+        if (link.pathname === path) {
+            State.flightPage = link.dataset.flightPage;
+            link.setAttribute('aria-current', 'page');
+        } else {
+            link.removeAttribute('aria-current');
+        }
+    });
+    const sort = document.getElementById('flight-sort-select');
+    sort.value = State.flightSorts[State.flightPage];
+    sort.querySelector('[value="date:asc"]').textContent = State.flightPage === 'upcoming' ? 'Soonest first' : 'Oldest first';
+}
+
 async function loadFlights() {
     // Alias for compatibility
     await fetchFlights();
@@ -2825,16 +2846,13 @@ async function fetchFlights() {
     try {
         const flights = await API.get('flights/detailed');
         if (!Array.isArray(flights)) throw new Error(flights?.error || 'Flights could not be loaded.');
-        flights.forEach(f => {
-            f.date = f.std || f.date || '';
-            f._std_ts = f.std ? Date.parse(f.std) : (f.date ? Date.parse(f.date) : 0);
-        });
         State.cache.flights = flights;
-        updateFlightHealthControl();
+        State.flightError = '';
         renderFlights();
     } catch (error) {
         State.cache.flights = [];
-        renderFlights({ error: error?.message || 'Flights could not be loaded.' });
+        State.flightError = error?.message || 'Flights could not be loaded.';
+        renderFlights();
     } finally {
         setFlightListLoading(false);
     }
@@ -2849,16 +2867,9 @@ function setFlightListLoading(loading) {
     if (loading && status) status.textContent = 'Loading flights…';
 }
 
-function flightHealthGaps(flight) {
-    const date = String(flight.date || flight.std || '').split(/[ T]/)[0];
-    const normalized = { ...flight, date };
-    return journeyMissingFields(normalized, candidate => isProfileFlightCompleted(candidate, new Date()));
-}
-
-function updateFlightHealthControl() {
+function updateFlightHealthControl(count) {
     const button = document.getElementById('flight-health-filter');
     if (!button) return;
-    const count = (State.cache.flights || []).filter(flight => flightHealthGaps(flight).length).length;
     if (!count) State.flightHealthOnly = false;
     button.disabled = count === 0;
     button.classList.toggle('is-healthy', count === 0);
@@ -2871,9 +2882,7 @@ function updateFlightHealthControl() {
 }
 
 function toggleFlightHealthFilter() {
-    if (!(State.cache.flights || []).some(flight => flightHealthGaps(flight).length)) return;
     State.flightHealthOnly = !State.flightHealthOnly;
-    updateFlightHealthControl();
     renderFlights();
 }
 
@@ -2883,8 +2892,7 @@ function filterFlights() {
 }
 
 function setFlightSort(value) {
-    const [key, dir] = String(value || 'date:desc').split(':');
-    State.flightSort = { key, dir: dir === 'asc' ? 'asc' : 'desc' };
+    State.flightSorts[State.flightPage] = value;
     renderFlights();
 }
 
@@ -2893,15 +2901,30 @@ function resetFlightFilters() {
     State.flightHealthOnly = false;
     const search = document.getElementById('flight-search');
     if (search) search.value = '';
-    updateFlightHealthControl();
     renderFlights();
     if (!phoneLayout.matches) search?.focus();
 }
 
-function renderFlights({ error = '' } = {}) {
-    let data = [...State.cache.flights];
-
-    if (State.flightHealthOnly) data = data.filter(flight => flightHealthGaps(flight).length);
+function renderFlights() {
+    const error = State.flightError;
+    const now = new Date();
+    const localTimes = new Map();
+    let data = [];
+    for (const flight of State.cache.flights) {
+        // Use the same arrival and destination timezone rules as Journey.
+        const date = String(flight.date || flight.std || '').split(/[ T]/)[0];
+        const normalized = { ...flight, date };
+        const completed = isProfileFlightCompleted(normalized, now, localTimes);
+        if (State.flightPage === 'upcoming' && completed) continue;
+        if (State.flightPage === 'completed' && !completed) continue;
+        normalized.healthGaps = journeyMissingFields(normalized, () => completed);
+        normalized.departureTime = Date.parse(flight.std || date);
+        data.push(normalized);
+    }
+    const total = data.length;
+    const needsAttention = data.filter(flight => flight.healthGaps.length);
+    updateFlightHealthControl(needsAttention.length);
+    if (State.flightHealthOnly) data = needsAttention;
 
     const query = State.flightQuery;
     if (query) {
@@ -2913,11 +2936,14 @@ function renderFlights({ error = '' } = {}) {
         data = data.filter(item => searchableFields.some(field => String(item[field] || '').toLowerCase().includes(query)));
     }
 
-    const { key, dir } = State.flightSort;
+    const [key, dir] = State.flightSorts[State.flightPage].split(':');
     if (key) {
         data.sort((a, b) => {
             if (key === 'std' || key === 'date') {
-                return dir === 'asc' ? a._std_ts - b._std_ts : b._std_ts - a._std_ts;
+                const timeA = a.departureTime;
+                const timeB = b.departureTime;
+                if (!Number.isFinite(timeA) || !Number.isFinite(timeB)) return Number.isFinite(timeB) - Number.isFinite(timeA);
+                return dir === 'asc' ? timeA - timeB : timeB - timeA;
             }
             let va = a[key] ?? '';
             let vb = b[key] ?? '';
@@ -2936,7 +2962,6 @@ function renderFlights({ error = '' } = {}) {
 
     const tbody = document.querySelector('#flights-table tbody');
     tbody.innerHTML = '';
-    const total = State.cache.flights.length;
     const status = document.getElementById('flight-results-status');
     const reset = document.getElementById('flight-filter-reset');
     const empty = document.getElementById('flights-empty-state');
@@ -2971,13 +2996,23 @@ function renderFlights({ error = '' } = {}) {
         return;
     } else if (empty) {
         empty.querySelector('h3').textContent = 'No flights found';
+        if (!total && !filtered && State.flightPage !== 'all') {
+            const upcoming = State.flightPage === 'upcoming';
+            empty.querySelector('h3').textContent = upcoming ? 'No upcoming flights' : 'No completed flights';
+            empty.querySelector('p').textContent = upcoming
+                ? 'Your next flight will appear here.'
+                : 'Flights move here after arrival.';
+            const action = empty.querySelector('button');
+            action.textContent = upcoming ? 'Add flight' : 'View all flights';
+            action.onclick = upcoming ? openAddFlightModal : () => navigateTo('flights');
+        }
     }
     const safe = (value) => escapeHtml(value || '-');
 
     data.forEach(f => {
         const tr = document.createElement('tr');
         const formatTime = (iso) => escapeHtml(iso ? iso.replace('T', ' ').substring(0, 16) : '-');
-        const displayDate = escapeHtml(f.date ? f.date.split(/[ T]/)[0] : '-');
+        const displayDate = escapeHtml(String(f.std || f.date || '-').split(/[ T]/)[0]);
         const distanceText = escapeHtml(f.distance ? `${f.distance} km` : '-');
         const scheduledDuration = escapeHtml(f.duration_scheduled ? `${f.duration_scheduled} min` : '-');
         const actualDuration = escapeHtml(f.duration_actual ? `${f.duration_actual} min` : '-');
@@ -2992,7 +3027,7 @@ function renderFlights({ error = '' } = {}) {
         const airlineLogoLink = f.airline_id
             ? `<button class="airline-logo-link" title="Open Airline details" aria-label="Open Airline details: ${escapeHtml(f.airline_name || '-')}" onclick="event.stopPropagation(); openEntityPanel('airlines', ${Number(f.airline_id)})">${airlineLogo}</button>`
             : airlineLogo;
-        const healthGaps = flightHealthGaps(f);
+        const healthGaps = f.healthGaps;
         const healthLabel = healthGaps.map(field => ({ date: 'date', flight_number: 'flight number', aircraft: 'aircraft', registration: 'registration', actual_times: 'actual times', distance: 'distance' })[field] || field).join(', ');
         const healthWarning = healthGaps.length
             ? `<span class="flight-health-warning" title="Missing: ${escapeHtml(healthLabel)}" aria-label="Needs attention: ${escapeHtml(healthLabel)}"><i class="fa-solid fa-triangle-exclamation"></i></span>`
@@ -4602,18 +4637,22 @@ function renderProfileMap(flights, selectedYear) {
     });
 }
 
-function isProfileFlightCompleted(flight, now = new Date()) {
+function isProfileFlightCompleted(flight, now = new Date(), localTimes = null) {
     // Database arrival values are destination-local wall times, not browser-local.
-    let localNow;
-    try {
-        const parts = new Intl.DateTimeFormat('en-GB', {
-            timeZone: flight.dest_timezone || 'UTC', year: 'numeric', month: '2-digit',
-            day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
-        }).formatToParts(now);
-        const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
-        localNow = `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`;
-    } catch (_) {
-        localNow = now.toISOString().slice(0, 19).replace('T', ' ');
+    const timeZone = flight.dest_timezone || 'UTC';
+    let localNow = localTimes?.get(timeZone);
+    if (!localNow) {
+        try {
+            const parts = new Intl.DateTimeFormat('en-GB', {
+                timeZone, year: 'numeric', month: '2-digit',
+                day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+            }).formatToParts(now);
+            const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
+            localNow = `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`;
+        } catch (_) {
+            localNow = now.toISOString().slice(0, 19).replace('T', ' ');
+        }
+        localTimes?.set(timeZone, localNow);
     }
     for (const arrival of [flight.ata, flight.arr_time_actual, flight.sta, flight.arr_time_scheduled]) {
         if (!arrival) continue;
@@ -5134,7 +5173,30 @@ function getProcessedDatasetData(config, data) {
 }
 
 // --- Initialization ---
+// Small scroll reversals and rubber-band scrolling should not flicker the bar.
+function bindMobileNavigation() {
+    const nav = document.querySelector('.mobile-bottom-nav');
+    let anchor = window.scrollY;
+    window.addEventListener('scroll', () => {
+        if (!phoneLayout.matches) return;
+        const y = Math.max(0, window.scrollY);
+        const atEnd = y + window.innerHeight >= document.documentElement.scrollHeight - 2;
+        const delta = y - anchor;
+        if (y < 64 || atEnd || delta < -10) {
+            nav.classList.remove('is-retracted');
+        } else if (delta > 28 && !nav.querySelector(':focus-visible')) {
+            nav.classList.add('is-retracted');
+        } else {
+            return;
+        }
+        anchor = y;
+    }, { passive: true });
+    nav.addEventListener('focusin', () => nav.classList.remove('is-retracted'));
+    phoneLayout.addEventListener('change', () => nav.classList.remove('is-retracted'));
+}
+
 window.addEventListener('DOMContentLoaded', () => {
+    bindMobileNavigation();
     try {
         console.log("FlightLog: App Initializing...");
         initMap();
@@ -5144,7 +5206,7 @@ window.addEventListener('DOMContentLoaded', () => {
             link.addEventListener('click', event => {
                 if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
-                navigateTo(link.dataset.routeView);
+                navigateTo(link.dataset.routeView, true, link.pathname);
             });
         });
 

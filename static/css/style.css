@@ -337,7 +337,7 @@ table {
 
 .flight-list-toolbar {
     display: grid;
-    grid-template-columns: minmax(260px, 1fr) auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto auto;
     align-items: center;
     gap: 10px;
     margin-bottom: 12px;
@@ -3555,6 +3555,20 @@ body.entity-panel-open { overflow: hidden; }
     .journey-overview-records .journey-highlights { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Flight status links are ordinary destinations, including on refresh and back. */
+.flight-pages { display: flex; gap: 4px; width: fit-content; margin-bottom: 12px; padding: 4px; border-radius: 14px; background: #e5edf6; }
+.flight-pages a { display: grid; place-items: center; min-height: 40px; padding: 0 22px; border-radius: 10px; color: #526781; font-size: 15px; font-weight: 500; text-decoration: none; }
+.flight-pages a[aria-current] { color: #075cae; background: white; box-shadow: 0 2px 6px #17314f16; }
+.flight-sort-control > i { display: none; }
+@media (max-width: 768px) {
+    .flight-pages { width: auto; gap: 2px; margin-bottom: 8px; }
+    .flight-pages a { flex: 1; min-height: 44px; padding: 0 2px; font-size: 14px; }
+    .mobile-bottom-nav.is-retracted { transform: translateY(calc(100% + 20px)); }
+}
+@media (max-width: 768px) and (prefers-reduced-motion: no-preference) {
+    .mobile-bottom-nav { transition: transform .18s ease-out; }
+}
+
 /* Touch navigation and shared form surfaces */
 html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
 .flight-row-hint { background: none; border: 0; padding: 0; cursor: pointer; }
@@ -3602,7 +3616,7 @@ html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
     .entity-field, .entity-related-row { overflow-wrap: anywhere; }
 
     /* Journey */
-    .journey-toolbar { top: 0; gap: 8px; padding: 8px 12px 10px; box-shadow: 0 3px 12px #17314f08; }
+    .journey-toolbar { position: static; gap: 8px; padding: 8px 12px 10px; box-shadow: 0 3px 12px #17314f08; }
     .journey-filters { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; }
     .journey-filters label { min-width: 0; font-size: 0; gap: 0; }
     .journey-filters select { width: 100%; padding: 6px; border-radius: 10px; }
@@ -3637,9 +3651,18 @@ html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
     :is(.flights-header,.library-heading) :is(.journey-eyebrow,.view-subtitle) { display: none; }
     #flight-health-filter { display: inline-flex; align-items: center; font-size: 13px; }
     .flight-list-toolbar, .dataset-content .library-toolbar { gap: 8px; padding: 0; background: transparent; border: none; box-shadow: none; margin-bottom: 10px; }
-    .flight-list-toolbar { grid-template-columns: minmax(0,1fr) auto auto; }
+    .flights-header { display: none; }
+    .flight-list-toolbar { grid-template-columns: minmax(0,1fr) auto auto 46px; gap: 4px 6px; }
+    .flight-search { grid-column: 1 / 4; }
+    .flight-sort-control { position: relative; grid-column: 4; }
+    .flight-sort-control > i { display: block; position: absolute; width: 100%; text-align: center; color: #075cae; font-size: 18px; pointer-events: none; }
+    .flight-sort-control select { padding: 0; appearance: none; color: transparent; }
+    .flight-sort-control option { color: #17314f; }
+    .flight-list-toolbar .flights-actions { grid-column: 3 / 5; grid-row: 2; width: auto; padding: 0; overflow: visible; }
+    #flight-health-filter { padding: 6px; gap: 5px; font-size: 12px; }
+    #flight-filter-reset { grid-column: 2; grid-row: 2; padding: 6px; }
     .flight-search input, .flight-sort-control select { background: white; }
-    .flight-results-status { grid-column: 3; grid-row: 2; }
+    .flight-results-status { grid-column: 1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; }
     #flights-table tbody { gap: 12px; }
     #flights-table .flight-row { padding: 0; display: block; box-shadow: 0 3px 12px #16395a08; }
     #flights-table .flight-row-needs-attention { border-left: 3px solid #e7a349; }
@@ -3694,7 +3717,4 @@ html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
     .record-more { display: grid; place-items: center; position: absolute; right: 0; top: 0; width: 44px; height: 44px; border-radius: 12px; background: #f1f6fc; color: #21588e; border: none; font-size: 18px; }
     .record-summary { display: block; margin-top: 5px; font-size: 13px; font-weight: 400; color: #61738a; }
     .expanded .record-summary { display: none; }
-}
-@media (max-height: 520px) and (max-width: 768px) {
-    .journey-toolbar { position: static; }
 }

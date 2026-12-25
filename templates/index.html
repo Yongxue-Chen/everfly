@@ -22,7 +22,7 @@
         const CURRENT_USER = {{ user| tojson | safe }};
         const CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
-    <link rel="stylesheet" href="/static/css/style.css?v=mobile-1">
+    <link rel="stylesheet" href="/static/css/style.css?v=flight-tabs-1">
 </head>
 
 <body>
@@ -131,20 +131,20 @@
         <section id="view-flights" class="view" style="display: none;">
             <div class="container">
                 <div class="view-header flights-header">
-                    <div><span class="journey-eyebrow">Personal archive</span><h2>Flight History</h2><p class="view-subtitle">Every route, aircraft and memory in one place.</p></div>
-                    <div class="view-actions flights-actions">
-                        <button type="button" id="flight-health-filter" class="btn btn-sm btn-secondary flight-health-filter" aria-pressed="false" onclick="toggleFlightHealthFilter()">
-                            <i class="fa-solid fa-circle-check"></i><span>Checking data…</span>
-                        </button>
-                    </div>
+                    <div><span class="journey-eyebrow">Personal archive</span><h2>Flights</h2><p class="view-subtitle">Every route, aircraft and memory in one place.</p></div>
                 </div>
+                <nav class="flight-pages" aria-label="Flight status">
+                    <a href="/flights" data-route-view="flights" data-flight-page="all" aria-current="page">All</a>
+                    <a href="/flights/upcoming" data-route-view="flights" data-flight-page="upcoming">Upcoming</a>
+                    <a href="/flights/completed" data-route-view="flights" data-flight-page="completed">Completed</a>
+                </nav>
                 <div class="flight-list-toolbar" aria-label="Flight list controls">
                     <label class="flight-search" for="flight-search">
                         <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                        <input type="search" id="flight-search" aria-label="Search flights" placeholder="Search flights, routes or airlines" autocomplete="off" oninput="filterFlights()">
+                        <input type="search" id="flight-search" aria-label="Search flights" placeholder="Search flights or routes" autocomplete="off" oninput="filterFlights()">
                     </label>
                     <label class="flight-sort-control" for="flight-sort-select">
-                        <span>Sort</span>
+                        <span>Sort</span><i class="fa-solid fa-arrow-down-wide-short" aria-hidden="true"></i>
                         <select id="flight-sort-select" onchange="setFlightSort(this.value)">
                             <option value="date:desc">Newest first</option>
                             <option value="date:asc">Oldest first</option>
@@ -157,6 +157,11 @@
                     <button type="button" id="flight-filter-reset" class="btn btn-sm btn-text" onclick="resetFlightFilters()" hidden>
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i><span>Clear</span>
                     </button>
+                    <div class="view-actions flights-actions">
+                        <button type="button" id="flight-health-filter" class="btn btn-sm btn-secondary flight-health-filter" aria-pressed="false" onclick="toggleFlightHealthFilter()">
+                            <i class="fa-solid fa-circle-check"></i><span>Checking data…</span>
+                        </button>
+                    </div>
                     <p id="flight-results-status" class="flight-results-status" role="status" aria-live="polite">Loading flights…</p>
                 </div>
                 <div class="table-responsive">
@@ -268,7 +273,7 @@
     </aside>
 
     <script src="/static/js/journey-stats.js?v=ui-stage2-3"></script>
-    <script src="/static/js/app.js?v=mobile-1"></script>
+    <script src="/static/js/app.js?v=flight-tabs-1"></script>
 </body>
 
 </html>

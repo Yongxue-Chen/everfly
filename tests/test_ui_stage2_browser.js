@@ -21,7 +21,7 @@ const fixture = [
         const template = fs.readFileSync(path.join(root,'templates/index.html'),'utf8').replace(/{{ user\| tojson \| safe }}/, '{"id":1,"username":"UI Test"}').replace('{{ csrf_token() }}','test');
         await page.route('http://ui.test/**', async route => {
             const pathname = new URL(route.request().url()).pathname;
-            if (pathname === '/') return route.fulfill({contentType:'text/html',body:template});
+            if (['/','/flights','/flights/upcoming','/flights/completed'].includes(pathname)) return route.fulfill({contentType:'text/html',body:template});
             if (pathname.startsWith('/static/')) return route.fulfill({contentType:pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'image/png',body:fs.readFileSync(path.join(root,pathname))});
             let data = [];
             if (pathname === '/api/flights/detailed') data = empty ? [] : fixture;
@@ -41,7 +41,13 @@ const fixture = [
         assert.equal(await page.locator('.journey-toolbar #year-filter').count(),1);
         assert.equal(await page.locator('.journey-toolbar #journey-status-filter').count(),1);
         assert.equal(await page.locator('#journey-hero .journey-filters').count(),0);
-        assert.equal(await page.locator('.journey-toolbar').evaluate(element => getComputedStyle(element).position),'sticky');
+        assert.equal(await page.locator('.journey-toolbar').evaluate(element => getComputedStyle(element).position),'static');
+        await page.evaluate(()=>window.scrollTo(0,220));
+        await page.waitForFunction(()=>document.querySelector('.mobile-bottom-nav').classList.contains('is-retracted'));
+        assert.ok(await page.locator('.journey-toolbar').evaluate(el=>el.getBoundingClientRect().bottom<=0));
+        await page.evaluate(()=>window.scrollTo(0,182));
+        await page.waitForFunction(()=>!document.querySelector('.mobile-bottom-nav').classList.contains('is-retracted'));
+        await page.evaluate(()=>window.scrollTo(0,0));
         assert.equal(await page.locator('.nav-item[data-view-nav="profile"]').getAttribute('href'),'/profile');
         assert.equal(await page.locator('.nav-item[data-view-nav="flights"]').getAttribute('href'),'/flights');
         assert.equal(await page.locator('.nav-item[data-view-nav="datasets"]').getAttribute('href'),'/library');
@@ -208,6 +214,25 @@ const fixture = [
         await page.evaluate(()=>navigateTo('flights'));
         await page.waitForFunction(()=>document.querySelectorAll('#flights-table tbody tr').length===2 && document.querySelector('#flight-results-status').textContent==='2 flights');
         assert.equal(await page.locator('#flight-results-status').textContent(),'2 flights');
+        for (const width of [1440,320]) {
+            await page.setViewportSize({width,height:844});
+            await page.click('[data-flight-page="upcoming"]');
+            assert.equal(new URL(page.url()).pathname,'/flights/upcoming');
+            assert.equal(await page.inputValue('#flight-sort-select'),'date:asc');
+            assert.deepEqual(await page.locator('.flight-summary-number').allTextContents(),['TEST2']);
+            assert.ok(await page.isDisabled('#flight-health-filter'));
+            await page.click('[data-flight-page="completed"]');
+            assert.equal(new URL(page.url()).pathname,'/flights/completed');
+            assert.equal(await page.inputValue('#flight-sort-select'),'date:desc');
+            assert.deepEqual(await page.locator('.flight-summary-number').allTextContents(),['TEST1']);
+            await page.goBack();
+            await page.waitForSelector('[data-flight-page="upcoming"][aria-current="page"]');
+            await page.goForward();
+            await page.waitForSelector('[data-flight-page="completed"][aria-current="page"]');
+            await page.click('[data-flight-page="all"]');
+            assert.equal(await page.locator('#flights-table tbody tr').count(),2);
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        }
         await page.locator('#flight-search').fill('BBB');
         assert.equal(await page.locator('#flights-table tbody tr').count(),1);
         assert.ok((await page.locator('#flights-table tbody tr').textContent()).includes('TEST1'));
@@ -340,6 +365,14 @@ const fixture = [
         await page.waitForFunction(()=>State.cache.stats?.totals.flights===0);
         await page.locator('[data-journey-tab="statistics"]').click();
         assert.equal(await page.locator('.donut-sample-count').last().textContent(),'No data available');
+        await page.goto('http://ui.test/flights/completed',{waitUntil:'networkidle'});
+        assert.equal(await page.locator('#flights-empty-state h3').textContent(),'No completed flights');
+        empty = false;
+        await page.reload({waitUntil:'networkidle'});
+        assert.deepEqual(await page.locator('.flight-summary-number').allTextContents(),['TEST1']);
+        await page.click('[data-flight-page="upcoming"]');
+        await page.reload({waitUntil:'networkidle'});
+        assert.deepEqual(await page.locator('.flight-summary-number').allTextContents(),['TEST2']);
         assert.deepEqual(nativeDialogs,[],'Routine interactions must not use blocking browser dialogs');
         assert.deepEqual(errors,[]);
         console.log('Stage 2 browser checks passed: six widths, tabs, scope, charts, map, metric switch, empty data.');

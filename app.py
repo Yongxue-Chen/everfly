@@ -511,6 +511,8 @@ def logout():
 
 @app.route('/profile')
 @app.route('/flights')
+@app.route('/flights/upcoming')
+@app.route('/flights/completed')
 @app.route('/library')
 # Register the homepage first so url_for('index') uses it for login and SSO.
 @app.route('/')
