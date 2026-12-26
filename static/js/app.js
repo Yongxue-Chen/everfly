@@ -4391,9 +4391,10 @@ window.handleAllianceClick = (allianceName) => {
 };
 
 function showAircraftRanking(flights, initialManufacturer = null) {
-    const levels = {family: 'Family', model: 'Model', variant: 'Variant', manufacturer: 'Manufacturer'};
-    const nextLevel = {manufacturer: 'family', family: 'model', model: 'variant'};
-    openModal('Aircraft rankings', () => {
+    const levels = {family: 'Family', model: 'Model', variant: 'Variant'};
+    const nextLevel = {family: 'model', model: 'variant'};
+    const scope = initialManufacturer?.flights || flights;
+    openModal(initialManufacturer ? initialManufacturer.name + ' rankings' : 'Aircraft rankings', () => {
         const content = document.createElement('div');
         content.className = 'aircraft-ranking';
         const tabs = document.createElement('div');
@@ -4411,7 +4412,7 @@ function showAircraftRanking(flights, initialManufacturer = null) {
         function draw() {
             const parent = path.at(-1);
             const level = parent ? nextLevel[parent.level] : root;
-            const rows = aircraftRanking(parent ? parent.flights : flights, level);
+            const rows = aircraftRanking(parent ? parent.flights : scope, level);
             const total = rows.reduce((sum, row) => sum + row.count, 0);
             for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.level === level));
             list.replaceChildren();
@@ -4428,7 +4429,7 @@ function showAircraftRanking(flights, initialManufacturer = null) {
             summary.className = 'stats-category-summary';
             summary.tabIndex = -1;
             summary.textContent = `${levels[level]} · ${total} ${total === 1 ? 'flight' : 'flights'}`;
-            if (!parent && flights.length > total) summary.textContent += ` · ${flights.length - total} without aircraft data`;
+            if (!parent && scope.length > total) summary.textContent += ` · ${scope.length - total} without aircraft data`;
             list.append(summary);
             rows.forEach((row, index) => {
                 const button = document.createElement('button');
@@ -4463,7 +4464,6 @@ function showAircraftRanking(flights, initialManufacturer = null) {
             tab.onclick = () => { root = level; path.length = 0; draw(); };
             tabs.append(tab);
         }
-        if (initialManufacturer) path.push({...initialManufacturer,level:'manufacturer'});
         draw();
         return content;
     });

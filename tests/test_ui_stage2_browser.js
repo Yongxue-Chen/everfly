@@ -204,7 +204,9 @@ const fixture = [
         await ranked.first().click();
         assert.equal(await ranked.locator('strong').innerText(),'Airbus A319-111');
         await page.click('.aircraft-ranking .btn-secondary');
-        await page.click('.aircraft-switch [data-level="manufacturer"]');
+        assert.deepEqual(await page.locator('.aircraft-switch button').allTextContents(),['Family','Model','Variant']);
+        assert.equal(await page.innerText('.modal-header h3'),'Airbus rankings');
+        await page.click('.aircraft-switch [data-level="family"]');
         assert.equal(await ranked.locator('em').innerText(),'2');
         await page.keyboard.press('Escape');
         await page.selectOption('#year-filter','2024');

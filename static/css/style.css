@@ -3769,9 +3769,6 @@ body:has(.track-viewer[open]) { overflow: hidden; }
 .aircraft-ranking .btn, .aircraft-ranking .aviation-world-rank { width: 100%; min-height: 46px; margin-bottom: 7px; padding: 6px 12px; }
 .aircraft-ranking .aviation-world-rank strong, .aircraft-ranking .btn { white-space: normal; overflow-wrap: anywhere; }
 .aviation-world-rose .aviation-world-rank { min-height: 44px; }
-@media (max-width: 480px) {
-    .aircraft-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
 
 /* Library flight history */
 #library-collection:not([hidden]) {
