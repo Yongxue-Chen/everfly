@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "everfly",
+  "short_name": "everfly",
+  "description": "Your personal flight log, upcoming journeys and flight map.",
+  "start_url": "/profile",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0d365f",
+  "background_color": "#ffffff",
+  "icons": [
+    {"src": "/static/images/app-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/images/app-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/static/images/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Upcoming flights", "url": "/flights/upcoming"},
+    {"name": "All flights", "url": "/flights"},
+    {"name": "Library", "url": "/library"}
+  ]
+}

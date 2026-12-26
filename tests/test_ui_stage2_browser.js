@@ -76,7 +76,8 @@ const fixture = [
         assert.equal(await page.locator('.mobile-nav-item[data-mobile-view="flights"]').getAttribute('href'),'/flights');
         await page.locator('#settings-menu-button').click();
         assert.equal(await page.locator('#settings-menu-button').getAttribute('aria-expanded'),'true');
-        assert.equal(await page.locator('#settings-menu [role="menuitem"]').count(),2);
+        assert.equal(await page.locator('#settings-menu [role="menuitem"]:visible').count(),2);
+        assert.ok(await page.isHidden('#install-app'),'No install control on an insecure origin');
         assert.equal(await page.locator('#settings-menu').getByText('Library',{exact:true}).count(),0);
         assert.equal(await page.locator('[role="dialog"]:not(#entity-panel)').count(),0,'Account button must not open profile modal');
         await page.keyboard.press('Escape');

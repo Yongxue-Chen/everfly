@@ -561,6 +561,14 @@ def edit_flight_seat(flight_id):
                            seat_type=seat_type, choices=choices, error=error,
                            saved=request.args.get('saved') == '1'), 400 if error else 200
 
+@app.get('/service-worker.js')
+@limiter.exempt
+def service_worker():
+    response = app.send_static_file('service-worker.js')
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
 @app.route('/api/health')
 @limiter.exempt
 def health():

@@ -151,11 +151,34 @@ const State = {
 };
 
 // --- API Client ---
+let slowReads = 0;
+function updateConnectionStatus() {
+    const status = document.getElementById('connection-status');
+    if (!status) return;
+    status.textContent = !navigator.onLine ? 'Offline · Changes cannot be saved.'
+        : slowReads ? 'Still loading · Check your connection.' : '';
+    status.hidden = !status.textContent;
+}
+
 const API = {
     async get(endpoint) {
         const separator = endpoint.includes('?') ? '&' : '?';
-        const res = await fetch(`${API_BASE}/${endpoint}${separator}_t=${Date.now()}`);
-        return res.json();
+        let slow = false;
+        const timer = setTimeout(() => {
+            slow = true;
+            slowReads++;
+            updateConnectionStatus();
+        }, 4000);
+        try {
+            const res = await fetch(`${API_BASE}/${endpoint}${separator}_t=${Date.now()}`);
+            return await res.json();
+        } finally {
+            clearTimeout(timer);
+            if (slow) {
+                slowReads--;
+                updateConnectionStatus();
+            }
+        }
     },
     async post(endpoint, data) {
         const res = await fetch(`${API_BASE}/${endpoint}`, {
@@ -1498,6 +1521,10 @@ window.addEventListener('popstate', (e) => {
 
 // --- Map Logic ---
 function initMap() {
+    if (typeof L === 'undefined') {
+        document.getElementById('flight-map').textContent = 'Map unavailable. Reconnect and reload to try again.';
+        return;
+    }
     if (document.getElementById('flight-map')) {
         State.map = L.map('flight-map', {
             minZoom: 0, zoomSnap: 0.25, zoomDelta: 0.5
@@ -5418,6 +5445,12 @@ function bindMobileNavigation() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('offline', updateConnectionStatus);
+    window.addEventListener('online', () => {
+        updateConnectionStatus();
+        showToast('Back online. Retry any failed actions.', 'info');
+    });
+    updateConnectionStatus();
     bindDetailGestures();
     setInterval(refreshJourneyClock, 60000);
     document.addEventListener('visibilitychange', refreshJourneyClock);
