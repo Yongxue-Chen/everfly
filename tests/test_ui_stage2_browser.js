@@ -414,6 +414,62 @@ const fixture = [
         assert.ok((await page.locator('#flights-table tbody .flight-row').textContent()).includes('TEST1'));
         await page.locator('#flight-health-filter').click();
         assert.equal(await page.locator('#flights-table tbody .flight-row').count(),2);
+        // Back closes one layer at a time and stays on the page.
+        await page.evaluate(()=>navigateTo('flights'));
+        await page.waitForFunction(()=>!history.state?.overlay);
+        const steps = await page.evaluate(()=>history.length);
+        await page.evaluate(()=>openEntityPanel('flights',1));
+        await page.waitForFunction(()=>State.entityPanelCurrent?.type==='flights'&&history.state?.overlay);
+        await page.evaluate(()=>openEntityPanel('airports',1));
+        await page.waitForFunction(()=>State.entityPanelCurrent?.type==='airports');
+        await page.evaluate(()=>openAddFlightModal());
+        await page.waitForTimeout(50);
+        assert.ok(await page.evaluate(n=>history.length<=n+1,steps),'Layers share one history step');
+        await page.goBack();
+        await page.waitForFunction(()=>!modalStack.length&&history.state?.overlay);
+        assert.equal(await page.locator('#entity-panel').isVisible(),true);
+        await page.goBack();
+        await page.waitForFunction(()=>State.entityPanelCurrent?.type==='flights'&&history.state?.overlay);
+        await page.goBack();
+        await page.waitForFunction(()=>document.getElementById('entity-panel').hidden&&!history.state?.overlay);
+        assert.equal(new URL(page.url()).pathname,'/flights');
+        await page.evaluate(()=>openEntityPanel('flights',1));
+        await page.waitForFunction(()=>history.state?.overlay);
+        await page.evaluate(()=>closeEntityPanel());
+        await page.waitForFunction(()=>!history.state?.overlay&&!removingOverlayStep);
+        await page.evaluate(()=>openEntityPanel('flights',1));
+        await page.waitForFunction(()=>history.state?.overlay);
+        await page.evaluate(()=>{closeEntityPanel();navigateTo('datasets');});
+        await page.waitForTimeout(50);
+        assert.equal(new URL(page.url()).pathname,'/library');
+        await page.goBack();
+        await page.waitForFunction(()=>location.pathname==='/flights'&&State.currentView==='flights');
+        // Forms: one editor per tap, stored values survive, dates follow the user's clock.
+        assert.deepEqual(await page.evaluate(()=>{
+            const select=document.createElement('select'); select.add(new Option('T1','T1')); keepStoredOption(select,'T9'); keepStoredOption(select,'');
+            return [select.value,select.options.length,
+                changedFields({a:'1',b:'2',flight_number:'X'},{a:'1',b:'',flight_number:'X'}),
+                changedFields({codeshare_flight_numbers:'',flight_number:'X'},{codeshare_flight_numbers:'Y',flight_number:'X'})];
+        }),['T9',2,{b:''},{codeshare_flight_numbers:'Y',flight_number:'X'}]);
+        assert.equal(await page.evaluate(()=>{
+            const early=new Date('2026-12-26T20:00:00Z'); early.getTimezoneOffset=()=>-480; return localToday(early);
+        }),'2026-12-27');
+        await page.evaluate(()=>{const flight={...State.cache.flights[0]};openEditFlightModal(flight);openEditFlightModal(flight);});
+        await page.waitForSelector('.modal [name="std"]');
+        assert.equal(await page.locator('.modal').count(),1);
+        await page.fill('.modal [name="std"]','2024-01-02T09:00');
+        assert.equal(await page.inputValue('.modal [name="date"]'),'2024-01-02');
+        await page.fill('.modal [name="date"]','2024-01-05');
+        await page.fill('.modal [name="std"]','2024-01-03T09:00');
+        assert.equal(await page.inputValue('.modal [name="date"]'),'2024-01-05','A date set by hand is kept');
+        const saved = await page.evaluate(async()=>{
+            const put=API.put; let sent; API.put=async(_,id,data)=>{sent=data;return {id};};
+            document.querySelector('.modal-footer .btn-primary').click();
+            await new Promise(r=>setTimeout(r,50)); API.put=put; return sent;
+        });
+        assert.deepEqual(saved,{date:'2024-01-05',std:'2024-01-03T09:00'});
+        await page.waitForFunction(()=>!modalStack.length&&!history.state?.overlay);
+        await page.evaluate(()=>document.querySelectorAll('.app-toast').forEach(toast=>toast.remove()));
         // Data check: levels, grouping, escaping, details and refresh after closing them.
         quality = {checked,records:[
             {type:'flights',id:1,title:'TEST1',detail:'2024-01-01 · AAA → BBB',issues:[{level:'problem',code:'x',text:'Wrong <b>order</b>'},{level:'optional',code:'seat',text:'No seat'}]},

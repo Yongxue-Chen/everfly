@@ -160,6 +160,26 @@ function updateConnectionStatus() {
     status.hidden = !status.textContent;
 }
 
+// Turns every failure into a sentence the user can act on.
+async function requestJson(endpoint, options) {
+    let res;
+    try {
+        res = await fetch(`${API_BASE}/${endpoint}`, options);
+    } catch (_) {
+        throw new Error('Cannot reach the server. Check your connection and try again.');
+    }
+    if (res.redirected && new URL(res.url).pathname === '/login') {
+        throw new Error('Your session has ended. Reload the page to sign in again.');
+    }
+    try {
+        return await res.json();
+    } catch (_) {
+        throw new Error(res.status === 400 ? 'This page is out of date. Reload it and try again.'
+            : res.status === 429 ? 'Too many requests. Wait a moment and try again.'
+            : 'The server could not complete this. Please try again.');
+    }
+}
+
 const API = {
     async get(endpoint) {
         const separator = endpoint.includes('?') ? '&' : '?';
@@ -170,8 +190,7 @@ const API = {
             updateConnectionStatus();
         }, 4000);
         try {
-            const res = await fetch(`${API_BASE}/${endpoint}${separator}_t=${Date.now()}`);
-            return await res.json();
+            return await requestJson(`${endpoint}${separator}_t=${Date.now()}`);
         } finally {
             clearTimeout(timer);
             if (slow) {
@@ -181,7 +200,7 @@ const API = {
         }
     },
     async post(endpoint, data) {
-        const res = await fetch(`${API_BASE}/${endpoint}`, {
+        return requestJson(endpoint, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -189,18 +208,16 @@ const API = {
             },
             body: JSON.stringify(data)
         });
-        return res.json();
     },
     async upload(endpoint, formData) {
-        const res = await fetch(`${API_BASE}/${endpoint}`, {
+        return requestJson(endpoint, {
             method: 'POST',
             headers: { 'X-CSRFToken': CSRF_TOKEN },
             body: formData // No Content-Type header, let browser set boundary
         });
-        return res.json();
     },
     async put(endpoint, id, data) {
-        const res = await fetch(`${API_BASE}/${endpoint}/${id}`, {
+        return requestJson(`${endpoint}/${id}`, {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json',
@@ -208,14 +225,12 @@ const API = {
             },
             body: JSON.stringify(data)
         });
-        return res.json();
     },
     async delete(endpoint, id) {
-        const res = await fetch(`${API_BASE}/${endpoint}/${id}`, {
+        return requestJson(`${endpoint}/${id}`, {
             method: 'DELETE',
             headers: { 'X-CSRFToken': CSRF_TOKEN }
         });
-        return res.json();
     }
 };
 
@@ -507,6 +522,7 @@ async function openEntityPanel(type, id, pushHistory = true) {
     updateEntityPanelNavigation();
     body.innerHTML = '<div class="entity-panel-state" role="status"><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i><span>Loading details…</span></div>';
     requestAnimationFrame(() => panel.focus());
+    syncOverlayHistory();
     try {
         const payload = await API.get(`entities/${type}/${id}`);
         if (requestId !== State.entityPanelRequest || panel.hidden) return;
@@ -553,6 +569,7 @@ function closeEntityPanel() {
     const trigger = State.entityPanelTrigger;
     State.entityPanelTrigger = null;
     if (trigger?.isConnected) trigger.focus();
+    syncOverlayHistory();
     // The record may have been corrected or deleted from its details.
     if (State.currentView === 'quality') loadDataQuality();
 }
@@ -1493,9 +1510,10 @@ function navigateTo(viewName, updateHistory = true, path = ROUTE_MAP[viewName]) 
     if (updateHistory) window.scrollTo(0, 0);
     State.currentView = viewName;
 
-    // Update URL if needed
+    // Update URL if needed. The step added for an open dialog is reused, not left behind.
     if (updateHistory && path && window.location.pathname !== path) {
-        history.pushState({ view: viewName }, '', path);
+        if (history.state?.overlay) history.replaceState({ view: viewName }, '', path);
+        else history.pushState({ view: viewName }, '', path);
     }
 
     // Update Navbar
@@ -1545,7 +1563,46 @@ function getViewFromPath() {
 }
 
 // Handle browser back/forward buttons
+// While a dialog or the details panel is open, one extra history step lets Back close it.
+let removingOverlayStep = false;
+
+function overlayIsOpen() {
+    return modalStack.length > 0 || document.getElementById('entity-panel')?.hidden === false;
+}
+
+function syncOverlayHistory() {
+    // Wait for the current action to finish: closing one layer often opens or navigates to another.
+    setTimeout(() => {
+        if (removingOverlayStep) return;
+        if (overlayIsOpen() && !history.state?.overlay) {
+            history.pushState({ view: State.currentView, overlay: true }, '');
+        } else if (!overlayIsOpen() && history.state?.overlay) {
+            removingOverlayStep = true;
+            history.back();
+        }
+    });
+}
+
+function closeTopOverlay() {
+    const viewer = document.querySelector('.track-viewer[open]');
+    if (viewer) viewer.querySelector('[data-close]').click();
+    else if (modalStack.length) closeModal();
+    else goBackEntityPanel();
+}
+
 window.addEventListener('popstate', (e) => {
+    if (removingOverlayStep) {
+        removingOverlayStep = false;
+        syncOverlayHistory();
+        return;
+    }
+    if (overlayIsOpen()) {
+        closeTopOverlay();
+        syncOverlayHistory();
+        return;
+    }
+    // Forward into a step whose dialog is gone: it is an ordinary page now.
+    if (e.state?.overlay) history.replaceState({ view: e.state.view }, '');
     const viewName = e.state?.view || getViewFromPath();
     navigateTo(viewName, false);
 });
@@ -1663,6 +1720,40 @@ function bindProfileGlobeInteractions() {
     globe.__profileInteractionsBound = true;
 }
 
+let globeLibrary = null;
+
+// The globe library is large, so it is only fetched when the globe is first opened.
+function loadGlobeLibrary() {
+    const base = 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl';
+    globeLibrary ||= new Promise((resolve, reject) => {
+        const styles = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${base}.css` });
+        const script = Object.assign(document.createElement('script'), { src: `${base}.js`, onload: resolve });
+        script.onerror = () => {
+            globeLibrary = null;
+            styles.remove();
+            script.remove();
+            reject(new Error('Globe library unavailable'));
+        };
+        document.head.append(styles, script);
+    });
+    return globeLibrary;
+}
+
+async function openGlobeWhenReady() {
+    const button = document.querySelector('[data-map-layer="globe"]');
+    button?.setAttribute('aria-busy', 'true');
+    State.globeWanted = true;
+    try {
+        await loadGlobeLibrary();
+        // Another map may have been chosen while this loaded.
+        if (State.globeWanted) setMapLayer('globe');
+    } catch (_) {
+        if (State.globeWanted) showToast('The globe could not be loaded. Check your connection and try again.', 'error');
+    } finally {
+        button?.removeAttribute('aria-busy');
+    }
+}
+
 function initProfileGlobe() {
     if (State.globeMap) return true;
     if (typeof maplibregl === 'undefined') return false;
@@ -1713,6 +1804,8 @@ function initProfileGlobe() {
 
 function setMapLayer(type) {
     if (!State.map) return;
+    if (type === 'globe' && !State.globeMap && typeof maplibregl === 'undefined') return void openGlobeWhenReady();
+    State.globeWanted = false;
     let selectedType = ['map', 'satellite', 'globe'].includes(type) ? type : 'map';
     State.profileMapType = selectedType;
     showProfileMapRenderer(selectedType);
@@ -2566,6 +2659,7 @@ function openModal(title, contentFn, onSave) {
     document.body.appendChild(overlay);
     record.initialFormState = serializeModalForm(body.querySelector('form'));
     modalStack.push(record);
+    syncOverlayHistory();
     document.body.classList.add('modal-open');
     overlay.addEventListener('mousedown', event => {
         if (event.target === overlay) closeModal();
@@ -2590,6 +2684,7 @@ function closeModal({ force = false } = {}) {
     if (!force && changed && !confirm('Discard unsaved changes?')) return;
     modalStack.pop();
     record.overlay.remove();
+    syncOverlayHistory();
     document.body.classList.toggle('modal-open', modalStack.length > 0);
     if (record.trigger?.isConnected) record.trigger.focus();
     else modalStack[modalStack.length - 1]?.modal.focus();
@@ -2623,6 +2718,28 @@ document.addEventListener('keydown', event => {
 });
 
 // --- Forms ---
+// Today where the user is. The UTC date is still yesterday during an Asian morning.
+function localToday(now = new Date()) {
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+// Shows a stored value the list does not offer, so opening a form never hides it.
+function keepStoredOption(select, value) {
+    if (blankValue(value) || [...select.options].some(option => option.value === String(value))) return;
+    select.add(new Option(value, value, true, true));
+}
+
+function blankValue(value) {
+    return value === null || value === undefined || value === '';
+}
+
+// Only what was edited is saved: an automatic update that arrived meanwhile is not overwritten.
+function changedFields(before, after) {
+    const changed = Object.fromEntries(Object.entries(after).filter(([key, value]) => value !== before[key]));
+    // The server compares codeshares with the main number.
+    if ('codeshare_flight_numbers' in changed) changed.flight_number = after.flight_number;
+    return changed;
+}
 function createForm(fields, item = {}) {
     const form = document.createElement('form');
     form.className = 'form-grid';
@@ -2703,6 +2820,7 @@ function createForm(fields, item = {}) {
 
             } else if (col.options) {
                 populate(col.options);
+                if (col.options.length) keepStoredOption(input, item[col.key]);
                 wrapper.appendChild(input);
             } else {
                 wrapper.appendChild(input);
@@ -2768,7 +2886,7 @@ async function openAddDatasetModal() {
         // Auto-Generate Name for Aircraft
         if (State.currentDataset === 'aircraft_models') {
             const suffix = (data.subtype && data.subtype.trim()) ? data.subtype : data.series;
-            data.name = `${data.model}-${suffix}`;
+            data.name = [data.model, suffix].filter(Boolean).join('-');
         }
         const res = await API.post(config.endpoint, data);
         if (res.error) {
@@ -2790,7 +2908,7 @@ async function openEditDatasetModal(item, datasetOverride = null, onSuccess = nu
         // Auto-Generate Name for Aircraft
         if (currentDatasetKey === 'aircraft_models') {
             const suffix = (data.subtype && data.subtype.trim()) ? data.subtype : data.series;
-            data.name = `${data.model}-${suffix}`;
+            data.name = [data.model, suffix].filter(Boolean).join('-');
         }
         let res;
         if (item.id) {
@@ -3708,13 +3826,24 @@ async function deleteFlight(id) {
     }
 }
 
+let openingFlightEditor = false;
+
 async function openEditFlightModal(item) {
-    // Fetch dependencies
-    const [airports, airlines, aircraft] = await Promise.all([
-        API.get('airports'),
-        API.get('airlines'),
-        API.get('aircraft_models')
-    ]);
+    // The lists take a moment to load; a second tap must not open a second form.
+    if (openingFlightEditor) return;
+    openingFlightEditor = true;
+    let airports, airlines, aircraft;
+    try {
+        const lists = await Promise.all(['airports', 'airlines', 'aircraft_models'].map(name => API.get(name)));
+        if (!lists.every(Array.isArray)) throw new Error('The flight form could not be loaded.');
+        [airports, airlines, aircraft] = lists;
+    } catch (error) {
+        showToast(error.message, 'error');
+        return;
+    } finally {
+        openingFlightEditor = false;
+    }
+    let initialValues;
 
     // Sync cache
     State.cache.airports = airports;
@@ -3722,7 +3851,8 @@ async function openEditFlightModal(item) {
     State.cache.aircraft_models = aircraft;
 
     const flightFields = [
-        { key: 'flight_number', label: 'Flight Number', type: 'text' },
+        { key: 'flight_number', label: 'Flight Number', type: 'text', required: true },
+        { key: 'date', label: 'Date', type: 'date', required: true },
         { key: 'codeshare_flight_numbers', label: 'Codeshare Flight Numbers', type: 'text', placeholder: 'e.g. VS4116, 3U1340' },
         { key: 'registration', label: 'Aircraft Reg', type: 'text' },
         { key: 'origin_airport_id', label: 'Origin', type: 'select', lookup: 'airports', display: 'name' },
@@ -3785,6 +3915,8 @@ async function openEditFlightModal(item) {
                     terminalSelect.appendChild(opt);
                 });
             }
+            const side = labelPrefix.toLowerCase();
+            if (airportId == item[`${side}_airport_id`]) keepStoredOption(terminalSelect, item[`${side}_terminal`]);
         };
 
         const updateVariants = (modelId) => {
@@ -3802,6 +3934,7 @@ async function openEditFlightModal(item) {
                             select.appendChild(opt);
                         });
                     }
+                    if (modelId == item.aircraft_model_id) keepStoredOption(select, item[key]);
                 });
             }
         };
@@ -3932,9 +4065,24 @@ async function openEditFlightModal(item) {
             attachCalc(atdInput, ataInput, durActualInput);
         }
 
+        // The flight date is the scheduled departure day, so both move together.
+        const flightDate = form.querySelector('[name="date"]');
+        let departureDay = stdInput.value.slice(0, 10);
+        stdInput.addEventListener('change', () => {
+            const day = stdInput.value.slice(0, 10);
+            if (day && (!departureDay || flightDate.value === departureDay)) flightDate.value = day;
+            departureDay = day;
+        });
+
+        initialValues = Object.fromEntries(new FormData(form));
         return form;
     }, async (data) => {
-        const res = await API.put('flights', item.id, data);
+        const changes = changedFields(initialValues, data);
+        // The server derives durations from the times.
+        delete changes.duration_scheduled;
+        delete changes.duration_actual;
+        if (!Object.keys(changes).length) return true;
+        const res = await API.put('flights', item.id, changes);
         if (res.error) {
             throw new Error(`Save failed: ${res.error}`);
         }
@@ -3961,10 +4109,13 @@ async function openAddFlightModal() {
         // Set default date to today
         const dateInput = form.querySelector('[name="date"]');
         if (dateInput) {
-            dateInput.value = new Date().toISOString().split('T')[0];
+            dateInput.value = localToday();
         }
         return form;
     }, async (data) => {
+        const number = data.flight_number.replace(/\s+/g, '').toUpperCase();
+        if (State.cache.flights?.some(flight => flight.date === data.date && flight.flight_number === number)
+            && !confirm(`${number} on ${data.date} is already in your flights. Add it again?`)) return false;
         // Create skeleton flight
         // We might need to ensure backend accepts missing FKs. 
         // Assuming database schema allows NULLs for origin/dest/airline/etc.
@@ -5728,6 +5879,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
         // Initialize view based on current URL
         const initialView = getViewFromPath();
+        if (history.state?.overlay) history.replaceState({ view: initialView }, '');
         navigateTo(initialView, false);
         console.log("FlightLog: Navigated to", initialView);
     } catch (e) {

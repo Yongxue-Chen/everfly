@@ -2,6 +2,8 @@ from flask import Flask, render_template, jsonify, request, g, session, redirect
 import os
 from dotenv import load_dotenv
 from cryptography.fernet import Fernet
+import gzip
+import pymysql
 import database
 import flight_integration
 import data_quality
@@ -72,6 +74,12 @@ def safe_jsonify_error(e):
     if app.debug:
         return jsonify({'error': str(e)}), 500
     print(f"Internal Error: {e}") # Log it
+    # Two refusals from the database that the user can act on.
+    code = e.args[0] if isinstance(e, pymysql.MySQLError) and e.args else None
+    if code == 1451:
+        return jsonify({'error': 'Other records still use this one, so it cannot be deleted. Change or delete those first.'}), 409
+    if code == 1406:
+        return jsonify({'error': 'One of the values is too long.'}), 400
     return jsonify({'error': 'An internal error occurred.'}), 500
 
 FLIGHT_NULLABLE_NUMERIC_FIELDS = {
@@ -89,6 +97,18 @@ def normalize_flight_payload(data):
     for field in FLIGHT_NULLABLE_NUMERIC_FIELDS:
         if normalized.get(field) == '':
             normalized[field] = None
+    for field in ('registration', 'seat_number'):
+        if isinstance(normalized.get(field), str):
+            normalized[field] = normalized[field].strip().upper()
+    if 'flight_number' in normalized:
+        normalized['flight_number'] = re.sub(r'\s+', '', str(normalized['flight_number'] or '')).upper()
+        if not normalized['flight_number']:
+            raise ValueError('Flight number is required.')
+    if 'date' in normalized:
+        try:
+            normalized['date'] = datetime.strptime(str(normalized['date']), '%Y-%m-%d').strftime('%Y-%m-%d')
+        except ValueError:
+            raise ValueError('Enter a valid flight date.') from None
     return normalized
 
 AEROAPI_CONFIRM_FIELDS = [
@@ -568,6 +588,19 @@ def edit_flight_seat(flight_id):
 def service_worker():
     response = app.send_static_file('service-worker.js')
     response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+@app.after_request
+def compress_json(response):
+    """Flight lists are large and repetitive; text assets are compressed by the proxy."""
+    if (response.mimetype != 'application/json' or response.direct_passthrough or response.is_streamed
+            or 'Content-Encoding' in response.headers or (response.content_length or 0) < 1024):
+        return response
+    response.vary.add('Accept-Encoding')
+    if request.accept_encodings['gzip'] > 0:
+        response.set_data(gzip.compress(response.get_data(), 5))
+        response.headers['Content-Encoding'] = 'gzip'
     return response
 
 
@@ -1222,7 +1255,10 @@ def create_crud_routes(endpoint, table_name, columns):
         # Special logic for flights duration
         # Special logic for flights duration
         if table_name == 'flights':
-            valid_data = normalize_flight_payload(valid_data)
+            try:
+                valid_data = normalize_flight_payload(valid_data)
+            except ValueError as e:
+                return jsonify({'error': str(e)}), 400
 
         if table_name == 'cities':
             derived_continent = continent_from_country_code(valid_data.get('country_code'))
@@ -1280,7 +1316,10 @@ def create_crud_routes(endpoint, table_name, columns):
 
         # Special logic for flights duration
         if table_name == 'flights':
-            valid_data = normalize_flight_payload(valid_data)
+            try:
+                valid_data = normalize_flight_payload(valid_data)
+            except ValueError as e:
+                return jsonify({'error': str(e)}), 400
             # Durations follow the times (see _sync_flight_durations). Removing a time also
             # removes the duration that was calculated from it.
             previous = query_db("SELECT std, sta, atd, ata FROM flights WHERE id = ? AND user_id = ?",
@@ -1327,6 +1366,10 @@ def create_crud_routes(endpoint, table_name, columns):
     @login_required
     def delete_item(id):
         try:
+            if table_name == 'flights':
+                # Scheduled updates block the deletion. execute_db commits both together.
+                database.get_db().execute(
+                    "DELETE FROM flight_aeroapi_jobs WHERE flight_id = ? AND user_id = ?", (id, g.user['id']))
             execute_db(f"DELETE FROM {table_name} WHERE id = ? AND user_id = ?", (id, g.user['id']))
             return jsonify({'message': 'Deleted', 'id': id})
         except Exception as e:
@@ -4851,6 +4894,17 @@ def _finish_aeroapi_job(conn, job_id, status, attempt_count, summary=None, error
             WHERE id = ?
         """, (status, attempt_count, summary, error, job_id))
 
+def recover_interrupted_aeroapi_jobs(conn):
+    """Give jobs cut off by a restart another try, but never one that keeps failing."""
+    # The database clock wrote updated_at, so it also measures the age.
+    return conn.execute("""
+        UPDATE flight_aeroapi_jobs
+        SET status = CASE WHEN attempt_count < 4 THEN 'retry' ELSE 'failed' END,
+            last_error = 'Interrupted before it finished'
+        WHERE status = 'running' AND TIMESTAMPDIFF(MINUTE, updated_at, NOW()) >= ?
+    """, (data_quality.STUCK_MINUTES,)).rowcount
+
+
 def run_due_aeroapi_jobs(limit=10, now_utc=None):
     conn = database.get_db()
     now_utc = _as_utc(now_utc or datetime.now(pytz.utc))
@@ -4861,6 +4915,12 @@ def run_due_aeroapi_jobs(limit=10, now_utc=None):
         conn.rollback()
         app.logger.exception("AeroAPI schedule repair failed, continuing with existing jobs")
         reconciled = None
+    try:
+        recover_interrupted_aeroapi_jobs(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Interrupted AeroAPI jobs could not be recovered")
     cur = conn.execute("""
         SELECT id, user_id, flight_id, job_type, attempt_count
         FROM flight_aeroapi_jobs
