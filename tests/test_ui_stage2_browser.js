@@ -34,6 +34,11 @@ const fixture = [
                     {lat:40,lon:-176,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:11:00Z'}
                 ]};
             else if (pathname === '/api/flights/detailed') data = empty ? [] : fixture;
+            else if (pathname === '/api/aircraft_models') data = [
+                {id:1,manufacturer:'Airbus',model:'319',series:'100',name:'319-111'},
+                {id:2,manufacturer:'Airbus',model:'321',series:'200',name:'321-251'},
+                {id:3,manufacturer:'Boeing',model:'737',series:'800',name:'737-8AS'}
+            ];
             else if (pathname === '/api/cities') data = [{id:1,name:'A',country:'China',country_code:'CN'},{id:2,name:'B',country:'UK',country_code:'GB'}];
             else if (pathname === '/api/entities/flights/1') data = {type:'flights',entity:{...fixture[0],airline_id:1,airline_name:'Test Air',
                 origin_icao:'TSTX',origin_name:'Long International Airport Name',registration:'N123AA',
@@ -400,6 +405,29 @@ const fixture = [
         await page.keyboard.press('Escape');
         await page.evaluate(()=>showToast('Library feedback ready'));
         assert.equal(await page.locator('.app-toast').textContent(),'Library feedback ready');
+        await page.locator('.library-overview-card[data-dataset-key="aircraft_models"]').click();
+        await page.waitForSelector('#filter-aircraft-family',{state:'attached'});
+        await page.setViewportSize({width:320,height:740});
+        await page.click('#dataset-filter-toggle');
+        await page.selectOption('#filter-aircraft-family','Airbus A320 Family');
+        assert.equal(await page.locator('.library-card').count(),2);
+        assert.match(await page.locator('.library-card').first().innerText(),/Airbus A320 Family/);
+        await page.click('#dataset-filter-reset');
+        await page.click('#btn-view-table');
+        await page.selectOption('#dataset-sort','family:desc');
+        assert.match(await page.locator('#dataset-table .record-summary').first().innerText(),/Boeing 737/);
+        await page.fill('#dataset-search','A320 Family');
+        assert.equal(await page.locator('#dataset-table tbody tr').count(),2);
+        await page.click('#dataset-add-button');
+        await dialog.locator('[name="manufacturer"]').selectOption('Airbus');
+        await dialog.locator('[name="model"]').fill('319');
+        assert.match(await dialog.locator('output').innerText(),/Airbus A320 Family/);
+        await dialog.locator('[name="model"]').fill('350');
+        assert.match(await dialog.locator('output').innerText(),/Airbus A350/);
+        assert.ok(await dialog.locator('form').evaluate(form=>!new FormData(form).has('family')));
+        await page.evaluate(()=>closeModal({force:true}));
+        await page.click('#btn-view-card');
+        await page.setViewportSize({width:1024,height:900});
         await page.locator('.library-overview-card[data-dataset-key="airports"]').click();
         await page.waitForFunction(()=>State.currentDataset==='airports' && document.querySelector('#dataset-table').getAttribute('aria-busy')==='false' && document.querySelector('#dataset-results-status').textContent==='0 records');
         const emptyLibrary = await page.evaluate(()=>({heading:document.querySelector('#dataset-empty-state h3').textContent,filter:State.filter,filters:State.libraryFilters,total:State.cache.airports.length}));

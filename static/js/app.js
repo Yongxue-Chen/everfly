@@ -90,6 +90,7 @@ const DATASETS = {
         endpoint: 'aircraft_models',
         columns: [
             { key: 'manufacturer', label: 'Manufacturer' },
+            { key: 'family', label: 'Family' },
             { key: 'name', label: 'ID (Name)' },
             { key: 'model', label: 'Model' },
             { key: 'series', label: 'Series' },
@@ -1314,6 +1315,7 @@ function renderEntityPanel(payload) {
         lon: 'Longitude',
         terminals: 'Terminals',
         manufacturer: 'Manufacturer',
+        family: 'Family',
         model: 'Model',
         series: 'Series',
         subtype: 'Subtype',
@@ -1323,7 +1325,8 @@ function renderEntityPanel(payload) {
     };
     const hiddenEntityFields = ['id', 'name', 'user_id', 'logo_url', 'logo_source_url', 'logo_file_id', 'city_id'];
     if (type === 'airlines') hiddenEntityFields.push('iata_code', 'icao_code');
-    const metadata = Object.entries(entity).filter(([key, value]) => value !== null && value !== '' && !hiddenEntityFields.includes(key)).slice(0, 18).map(([key, value]) => {
+    const metadataSource = type === 'aircraft_models' ? withAircraftFamily(entity) : entity;
+    const metadata = Object.entries(metadataSource).filter(([key, value]) => value !== null && value !== '' && !hiddenEntityFields.includes(key)).slice(0, 18).map(([key, value]) => {
         const displayValue = type === 'airlines' && key === 'alliance' ? formatAllianceLabel(value) : value;
         return `<div class="entity-field"><span>${escapeHtml(entityFieldLabels[key] || key.replaceAll('_', ' '))}</span><strong class="${key === 'frequent_flyer_id' ? 'airline-member-number' : ''}">${escapeHtml(displayValue)}</strong></div>`;
     }).join('');
@@ -1774,7 +1777,7 @@ function updateLibraryControlLabels(datasetKey) {
         cities: 'Search city, country or continent',
         airports: 'Search airport, IATA, ICAO or city',
         airlines: 'Search airline, IATA, ICAO or alliance',
-        aircraft_models: 'Search manufacturer, model or series'
+        aircraft_models: 'Search family, manufacturer or model'
     };
     search.placeholder = placeholders[datasetKey] || 'Search records';
 }
@@ -2090,6 +2093,7 @@ function renderDatasetCards(config, data, processedData = getProcessedDatasetDat
                     </div>
                 </div>
                 <div class="library-card-body">
+                    <div class="library-card-info"><i class="fa-solid fa-layer-group"></i> Family: ${escapeHtml(item.family || '—')}</div>
                     <div class="library-card-info"><i class="fa-solid fa-tag"></i> Name: ${escapeHtml(item.name || '-')}</div>
                     ${tagsMarkup}
                 </div>
@@ -2232,7 +2236,7 @@ function renderDatasetTable(config, data) {
         summary.className = 'record-summary';
         const fields = {
             cities: ['country', 'timezone'], airports: ['iata_code', 'icao_code', 'city_id'],
-            airlines: ['alliance'], aircraft_models: ['model', 'series', 'subtype']
+            airlines: ['alliance'], aircraft_models: ['name', 'family']
         }[State.currentDataset];
         summary.textContent = fields.map(key => tr.cells[config.columns.findIndex(col => col.key === key)].textContent)
             .filter(value => value && value !== '-').join(' · ');
@@ -2588,6 +2592,21 @@ function createForm(fields, item = {}) {
 
         form.appendChild(formGroup);
     });
+    if (fields === DATASETS.aircraft_models.fields) {
+        const model = form.elements.namedItem('model');
+        const maker = form.elements.namedItem('manufacturer');
+        const preview = document.createElement('output');
+        preview.className = 'form-help';
+        preview.setAttribute('for', maker.id + ' ' + model.id);
+        const update = () => {
+            const labels = aircraftLabels({manufacturer: maker.value, model: model.value});
+            preview.textContent = 'Family · ' + (labels?.family || 'Select a manufacturer and enter a model');
+        };
+        maker.addEventListener('change', update);
+        model.addEventListener('input', update);
+        model.after(preview);
+        update();
+    }
     return form;
 }
 
@@ -5096,6 +5115,7 @@ function renderLibraryFilters(datasetKey) {
         `;
     } else if (datasetKey === 'aircraft_models') {
         const manufacturers = getUniqueValues(data, 'manufacturer');
+        const families = getUniqueValues(data.map(withAircraftFamily), 'family');
         const seriesList = getUniqueValues(data, 'series');
         
         const allTags = new Set();
@@ -5115,7 +5135,13 @@ function renderLibraryFilters(datasetKey) {
                     ${manufacturers.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}
                 </select>
             </label>
-            <label>Series: 
+            <label>Family
+                <select id="filter-aircraft-family" onchange="applyLibraryFilter('family', this.value)">
+                    <option value="">All</option>
+                    ${families.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('')}
+                </select>
+            </label>
+            <label>Series:
                 <select id="filter-aircraft-series" onchange="applyLibraryFilter('series', this.value)">
                     <option value="">All</option>
                     ${seriesList.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
@@ -5168,8 +5194,13 @@ function getDataHealthBadges(datasetKey, item) {
 }
 window.getDataHealthBadges = getDataHealthBadges;
 
+// Derived for display only. Keep the API record and write payload unchanged.
+function withAircraftFamily(item) {
+    return {...item, family: aircraftLabels(item)?.family || ''};
+}
+
 function getProcessedDatasetData(config, data) {
-    let processedData = [...data];
+    let processedData = config === DATASETS.aircraft_models ? data.map(withAircraftFamily) : [...data];
 
     // 1. Text Filter
     if (State.filter) {

@@ -1,25 +1,28 @@
 // Journey uses product families, not operational aircraft type designators.
 // Prefer the structured catalog fields. Never infer a family from a partial number.
-function aircraftLabels(flight) {
-    if (!flight.aircraft_model_id) return null;
-    const maker = String(flight.manufacturer || '').trim();
-    const model = String(flight.aircraft_base_model || '').trim().toUpperCase();
-    const series = String(flight.aircraft_series || '').trim().toUpperCase();
-    const variant = String(flight.aircraft_model || '').trim()
+function aircraftLabels(aircraft) {
+    const maker = String(aircraft.manufacturer || '').trim();
+    const model = String(aircraft.model || '').trim().toUpperCase();
+    const series = String(aircraft.series || '').trim().toUpperCase();
+    const variant = String(aircraft.name || '').trim()
         .replace(/^Airbus (\d{3})(?=-|$)/i,'Airbus A$1')
         .replace(/^Embraer (\d{3})(?=-|$)/i,'Embraer E$1');
     if (!maker || (!model && !variant)) return null;
     const brand = maker.toLowerCase();
     const number = model.replace(/^(?:AIRBUS|BOEING|EMBRAER)\s+/, '');
+    const singleAisle = number.match(/^A?(318|319|320|321)(?:-[0-9]{3}N?|NEO|CEO|LR|XLR)?$/);
+    const boeing = number.match(/^B?(7\d7)(?:[- ](MAX ?[0-9]+|[0-9][A-Z0-9-]*))?$/);
     let family = model, type = model;
-    if (brand === 'airbus' && /^A?\d{3}$/.test(number)) {
-        const code = 'A' + number.slice(-3);
-        const narrow = /^A31[89]$|^A32[01]$/.test(code);
-        family = narrow ? 'A320 Family' : code;
-        type = narrow || !series ? code : code + '-' + series;
-    } else if (brand === 'boeing' && /^B?7\d7$/.test(number)) {
-        family = number.slice(-3);
-        type = family + (series ? (series.startsWith('MAX') ? ' ' : '-') + series : '');
+    if (brand === 'airbus' && singleAisle) {
+        family = 'A320 Family';
+        type = 'A' + singleAisle[1];
+    } else if (brand === 'airbus' && /^A?\d{3}$/.test(number)) {
+        family = 'A' + number.slice(-3);
+        type = series ? family + '-' + series : family;
+    } else if (brand === 'boeing' && boeing) {
+        family = boeing[1];
+        const suffix = boeing[2] || series;
+        type = family + (suffix ? (suffix.startsWith('MAX') ? ' ' : '-') + suffix : '');
     } else if (brand === 'embraer' && /^E?(170|175|190|195)$/.test(number)) {
         family = 'E-Jets';
         type = 'E' + number.slice(-3);
@@ -31,7 +34,11 @@ function aircraftLabels(flight) {
 function aircraftRanking(flights, level) {
     const groups = new Map();
     for (const flight of flights) {
-        const labels = aircraftLabels(flight);
+        if (!flight.aircraft_model_id) continue;
+        const labels = aircraftLabels({
+            manufacturer: flight.manufacturer, model: flight.aircraft_base_model,
+            series: flight.aircraft_series, name: flight.aircraft_model
+        });
         if (!labels) continue;
         const name = labels[level];
         const key = JSON.stringify([labels.manufacturer, name]).toLowerCase();

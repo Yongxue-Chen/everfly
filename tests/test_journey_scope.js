@@ -69,3 +69,9 @@ assert.equal(boeing[0].count,2);
 assert.equal(boeing[1].name,'Boeing 737 MAX 8');
 assert.equal(context.aircraftRanking(boeing[0].flights,'variant').length,2);
 assert.equal(context.aircraftRanking(aircraft,'manufacturer')[0].count,4);
+for (const model of ['318','A319','A320neo','321-251N','A321XLR']) {
+    assert.equal(context.aircraftLabels({manufacturer:'Airbus',model}).family,'Airbus A320 Family');
+}
+assert.equal(context.aircraftLabels({manufacturer:'Airbus',model:'A220'}).family,'Airbus A220');
+assert.equal(context.aircraftLabels({manufacturer:'Boeing',model:'737-800'}).family,'Boeing 737');
+assert.equal(context.aircraftLabels({manufacturer:'Other',model:'319'}).family,'Other 319');
