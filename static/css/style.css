@@ -3523,6 +3523,7 @@ html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
     .dataset-results-status { grid-column: 1; grid-row: 3; white-space: normal; }
     #dataset-filters-bar:not(.expanded) { display: none !important; }
     .filters-bar label { min-width: 0; flex-direction: column; align-items: stretch; }
+    .filters-bar .aircraft-family-filter { flex-basis: 100%; }
     .filters-bar select { width: 100%; }
     .dataset-cards-grid { grid-template-columns: minmax(0,1fr); margin: 0; gap: 10px; }
     .library-card, .data-cell, .record-summary { overflow-wrap: anywhere; white-space: normal; }

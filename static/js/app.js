@@ -5129,16 +5129,16 @@ function renderLibraryFilters(datasetKey) {
         const tags = [...allTags].sort();
 
         bar.innerHTML = `
-            <label>Manufacturer: 
-                <select id="filter-aircraft-mfr" onchange="applyLibraryFilter('manufacturer', this.value)">
-                    <option value="">All</option>
-                    ${manufacturers.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}
-                </select>
-            </label>
-            <label>Family
+            <label class="aircraft-family-filter">Family
                 <select id="filter-aircraft-family" onchange="applyLibraryFilter('family', this.value)">
                     <option value="">All</option>
                     ${families.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('')}
+                </select>
+            </label>
+            <label>Manufacturer:
+                <select id="filter-aircraft-mfr" onchange="applyLibraryFilter('manufacturer', this.value)">
+                    <option value="">All</option>
+                    ${manufacturers.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}
                 </select>
             </label>
             <label>Series:
