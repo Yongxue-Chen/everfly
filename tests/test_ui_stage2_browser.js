@@ -19,6 +19,7 @@ const fixture = [
         page.on('dialog', dialog => { nativeDialogs.push({type:dialog.type(),message:dialog.message()}); dialog.dismiss(); });
         let empty = false;
         let estimated = false;
+        let weatherRequests = 0;
         const template = fs.readFileSync(path.join(root,'templates/index.html'),'utf8').replace(/{{ user\| tojson \| safe }}/, '{"id":1,"username":"UI Test"}').replace('{{ csrf_token() }}','test');
         await page.route('http://ui.test/**', async route => {
             const pathname = new URL(route.request().url()).pathname;
@@ -34,7 +35,10 @@ const fixture = [
                 ]};
             else if (pathname === '/api/flights/detailed') data = empty ? [] : fixture;
             else if (pathname === '/api/cities') data = [{id:1,name:'A',country:'China',country_code:'CN'},{id:2,name:'B',country:'UK',country_code:'GB'}];
-            else if (pathname === '/api/entities/flights/1') data = {type:'flights',entity:{...fixture[0],airline_id:1,airline_name:'Test Air'},stats:{},related:{}};
+            else if (pathname === '/api/entities/flights/1') data = {type:'flights',entity:{...fixture[0],airline_id:1,airline_name:'Test Air',
+                origin_icao:'TSTX',origin_name:'Long International Airport Name',registration:'N123AA',
+                std:'2024-01-01 23:55',atd:'2024-01-02 00:10',sta:'2024-01-02 03:00'},stats:{},related:{}};
+            else if (pathname === '/api/weather/metar/TSTX') { weatherRequests++; data = {error:'Unavailable'}; }
             else if (pathname === '/api/entities/airports/1') data = {type:'airports',entity:{id:1,name:'Alpha Airport',iata_code:'AAA',icao_code:'AAAA',city_id:1,country:'China',timezone:'Asia/Shanghai',lat:40,lon:10},stats:{flights:1},related:{flights:[]}};
             assert.equal(route.request().method(),'GET','UI tests must not write data');
             return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
@@ -443,6 +447,32 @@ const fixture = [
         assert.ok(await page.isHidden('.track-focused .flight-track-controls'));
         assert.equal(await page.locator('.track-plane').count(),0);
         await page.click('.track-focus-heading button');
+        await page.setViewportSize({width:390,height:844});
+        await page.evaluate(()=>openEntityPanel('flights',1));
+        await page.waitForSelector('.flight-mini-map.leaflet-container');
+        assert.deepEqual(await page.locator('.ticket-date > div').allTextContents(),['2024-01-02','2024-01-02']);
+        assert.deepEqual(await page.locator('.ticket-label > div').allTextContents(),['Actual','Scheduled']);
+        assert.match(await page.innerText('.ticket-plan'),/2024-01-01 23:55/);
+        assert.doesNotMatch(await page.innerText('.flight-facts'),/B-N123AA/);
+        const preview = await page.locator('.flight-mini-map').boundingBox();
+        assert.ok(preview.y + preview.height < 844);
+        const swipeDetail = async (x,y,dx,dy) => {
+            const touch = (type,touchPoints) => cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+            await touch('touchStart',[{x,y}]);
+            for (let i=1;i<=6;i++) await touch('touchMove',[{x:x+dx*i/6,y:y+dy*i/6}]);
+            await touch('touchEnd',[]);
+        };
+        await swipeDetail(180,preview.y+100,0,-160);
+        await page.waitForFunction(()=>document.querySelector('#entity-panel-body').scrollTop>30);
+        assert.equal(weatherRequests,0);
+        await Promise.all([page.waitForResponse(r=>r.url().endsWith('/metar/TSTX')),page.click('[data-weather] summary')]);
+        assert.equal(weatherRequests,1);
+        await page.evaluate(()=>openEntityPanel('airports',1));
+        await swipeDetail(105,28,145,0);
+        await page.waitForSelector('.flight-ticket');
+        assert.equal(await page.locator('#entity-panel-body').evaluate(el=>el.scrollTop),0);
+        await swipeDetail(170,28,0,130);
+        assert.ok(await page.isHidden('#entity-panel'));
         assert.deepEqual(nativeDialogs,[],'Routine interactions must not use blocking browser dialogs');
         assert.deepEqual(errors,[]);
         console.log('Stage 2 browser checks passed: six widths, tabs, scope, charts, map, metric switch, empty data.');

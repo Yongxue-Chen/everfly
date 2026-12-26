@@ -471,6 +471,9 @@ async function openEntityPanel(type, id, pushHistory = true) {
     const body = document.getElementById('entity-panel-body');
     const requestId = ++State.entityPanelRequest;
     panel.hidden = false;
+    panel.dataset.entity = type;
+    body.scrollTop = 0;
+    document.getElementById('entity-panel-title').textContent = ENTITY_LABELS[type] || 'Details';
     overlay.hidden = false;
     panel.setAttribute('aria-busy', 'true');
     document.body.classList.add('entity-panel-open');
@@ -488,6 +491,26 @@ async function openEntityPanel(type, id, pushHistory = true) {
     } finally {
         if (requestId === State.entityPanelRequest) panel.removeAttribute('aria-busy');
     }
+}
+
+// Restrict gestures to the header so map, chart and timeline drags remain independent.
+function bindDetailGestures() {
+    const header = document.querySelector('.entity-panel-header');
+    let start;
+    header.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch' || !event.isPrimary || event.target.closest('button')
+            || !matchMedia('(max-width: 768px)').matches) return;
+        start = {id:event.pointerId, x:event.clientX, y:event.clientY, request:State.entityPanelRequest};
+        header.setPointerCapture(event.pointerId);
+    });
+    header.addEventListener('lostpointercapture', () => { start = null; });
+    header.addEventListener('pointerup', event => {
+        if (!start || start.id !== event.pointerId || start.request !== State.entityPanelRequest) return;
+        const dx = event.clientX - start.x, dy = event.clientY - start.y;
+        start = null;
+        if (dy >= 80 && dy > Math.abs(dx) * 1.5) closeEntityPanel();
+        else if (dx >= 72 && dx > Math.abs(dy) * 1.5) goBackEntityPanel();
+    });
 }
 
 function closeEntityPanel() {
@@ -667,23 +690,30 @@ function formatFlightDate(str) {
 
 function renderFlightDetailPanel(entity, stats = {}, related = {}) {
     const title = entity.flight_number || 'Flight';
-    document.getElementById('entity-panel-title').textContent = 'Flight Details';
+    document.getElementById('entity-panel-title').textContent = [title, entity.date].filter(Boolean).join(' · ');
 
-    const originCode = entity.origin_code || entity.origin_name || 'DEP';
-    const destCode = entity.dest_code || entity.dest_name || 'ARR';
-    const originName = entity.origin_name || '';
-    const destName = entity.dest_name || '';
-
-    const baseDate = entity.date || '';
-    const depInfo = parseDateTime(entity.std || entity.dep_time_scheduled || entity.atd || entity.dep_time_actual, baseDate);
-    const arrInfo = parseDateTime(entity.sta || entity.arr_time_scheduled || entity.ata || entity.arr_time_actual, baseDate);
-
-    const stdTime = parseDateTime(entity.std || entity.dep_time_scheduled, depInfo.dateStr).timeStr;
-    const atdTime = parseDateTime(entity.atd || entity.dep_time_actual, depInfo.dateStr).timeStr;
-    const staTime = parseDateTime(entity.sta || entity.arr_time_scheduled, arrInfo.dateStr).timeStr;
-    const ataTime = parseDateTime(entity.ata || entity.arr_time_actual, arrInfo.dateStr).timeStr;
-
-    const mainHeaderDate = depInfo.formattedDate || formatFlightDate(baseDate);
+    const endpoint = (side, scheduled, actual) => {
+        const planned = parseDateTime(scheduled, entity.date);
+        const observed = parseDateTime(actual, planned.dateStr);
+        const hasActual = observed.timeStr !== '—';
+        const primary = hasActual ? observed : planned;
+        const differentDay = primary.dateStr !== planned.dateStr;
+        const terminal = entity[side + '_terminal'];
+        return {
+            code: entity[side + '_code'] || entity[side + '_icao'] || (side === 'origin' ? 'DEP' : 'ARR'),
+            name: entity[side + '_name'] || '',
+            terminal: terminal ? formatTerminal(terminal) : '',
+            date: primary.formattedDate,
+            time: primary.timeStr,
+            label: hasActual ? 'Actual' : planned.timeStr !== '—' ? 'Scheduled' : '',
+            plan: hasActual && planned.timeStr !== '—'
+                ? ['Scheduled', differentDay && planned.formattedDate, planned.timeStr].filter(Boolean).join(' ') : ''
+        };
+    };
+    const dep = endpoint('origin', entity.std || entity.dep_time_scheduled, entity.atd || entity.dep_time_actual);
+    const arr = endpoint('dest', entity.sta || entity.arr_time_scheduled, entity.ata || entity.arr_time_actual);
+    const pair = (key, render = escapeHtml) => (dep[key] || arr[key])
+        ? `<div class="ticket-${key}"><div>${dep[key] ? render(dep[key]) : ''}</div><div>${arr[key] ? render(arr[key]) : ''}</div></div>` : '';
 
     // Duration & Distance
     const durationMins = entity.duration_actual || entity.duration_scheduled;
@@ -696,14 +726,8 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
     const distanceText = entity.distance ? `${Number(entity.distance).toLocaleString()} km` : '';
 
     // Seat & Cabin
-    const seatNo = entity.seat_number ? `Seat ${entity.seat_number}` : '';
-    const seatClass = entity.flight_class || entity.seat_type || '';
-    const seatInfo = [seatNo, seatClass].filter(Boolean).join(' · ');
-
-    // Aircraft & Registration
-    const aircraftModel = entity.aircraft_model || '';
-    const reg = entity.registration ? (entity.registration.toUpperCase().startsWith('B-') ? entity.registration : `B-${entity.registration}`) : '';
-    const aircraftInfo = [aircraftModel, reg].filter(Boolean).join(' · ');
+    const seatInfo = [entity.seat_number, entity.seat_type, entity.flight_class].filter(Boolean).join(' · ');
+    const aircraftInfo = [entity.aircraft_model, entity.registration].filter(Boolean).join(' · ');
     const codeshareAliases = Array.isArray(entity.flight_aliases)
         ? entity.flight_aliases.filter(alias => alias.alias_type === 'codeshare')
         : [];
@@ -711,10 +735,10 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
     // Weather container HTML
     let weatherHtml = '';
     if (entity.origin_icao || entity.dest_icao) {
-        weatherHtml = `<section><h3>Airport weather</h3><div id="weather-panel-container">
+        weatherHtml = `<details class="flight-disclosure" data-weather><summary>Current airport weather</summary><div id="weather-panel-container">
             ${entity.origin_icao ? `<div class="weather-card" id="weather-dep"><div class="weather-card-header"><span class="weather-label">Departure</span><span class="weather-airport">${escapeHtml(entity.origin_code || '')} (${escapeHtml(entity.origin_icao)})</span></div><div class="weather-card-body weather-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading weather…</div></div>` : ''}
             ${entity.dest_icao ? `<div class="weather-card" id="weather-arr"><div class="weather-card-header"><span class="weather-label">Arrival</span><span class="weather-airport">${escapeHtml(entity.dest_code || '')} (${escapeHtml(entity.dest_icao)})</span></div><div class="weather-card-body weather-loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading weather…</div></div>` : ''}
-        </div></section>`;
+        </div></details>`;
     }
 
     // Notes
@@ -725,7 +749,7 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
 
     // Related Connections
     const relationshipLinks = entityRelationshipLinks('flights', entity);
-    const connectionsHtml = relationshipLinks ? `<section><h3>Connections</h3>${relationshipLinks}</section>` : '';
+    const connectionsHtml = relationshipLinks ? `<details class="flight-disclosure"><summary>Connections</summary>${relationshipLinks}</details>` : '';
 
     // Track section HTML
     const trackHtml = `
@@ -748,87 +772,38 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
             <div class="flight-hero-brand">
                 ${entity.airline_id ? airlineLogoMarkup(entity.airline_logo_url, entity.airline_logo_source_url, entity.airline_name || title, 'list') : '<div class="entity-mark" style="width:40px;height:40px;border-radius:10px;font-size:0.9rem;"><i class="fa-solid fa-plane"></i></div>'}
                 <div class="flight-hero-main">
-                    <div class="flight-hero-number">${escapeHtml(title)}</div>
-                    <div class="flight-hero-meta">${escapeHtml(entity.airline_name || '')}${mainHeaderDate ? ` · ${escapeHtml(mainHeaderDate)}` : ''}</div>
+                    <strong>${escapeHtml(entity.airline_name || title)}</strong>
                 </div>
             </div>
-            <div class="flight-hero-actions">
-                <button class="btn btn-sm btn-primary" onclick="editCurrentEntityPanel()"><i class="fa-solid fa-pen"></i> Edit</button>
-                <button class="btn btn-sm action-danger" type="button" aria-label="Delete ${escapeHtml(title)}" onclick="deleteCurrentEntityPanel(this)"><i class="fa-solid fa-trash" aria-hidden="true"></i><span class="action-label">Delete</span></button>
+            <button type="button" class="btn btn-secondary" onclick="editCurrentEntityPanel()"><i class="fa-solid fa-pen" aria-hidden="true"></i> Edit</button>
+        </div>
+        <div class="flight-ticket">
+            <div class="ticket-direction"><div>Departure</div><div>Arrival</div></div>
+            ${pair('code')}
+            ${pair('name')}
+            ${pair('terminal', value => `<span>Terminal ${escapeHtml(value)}</span>`)}
+            ${pair('time')}
+            ${pair('label')}
+            ${pair('date')}
+            ${pair('plan')}
+            <div class="ticket-footer">
+                <span>Local times</span>
+                ${durationText ? `<span><i class="fa-solid fa-clock" aria-hidden="true"></i> ${escapeHtml(durationText)}</span>` : ''}
+                ${distanceText ? `<span>${escapeHtml(distanceText)}</span>` : ''}
             </div>
         </div>
-
-        <div class="flight-boarding-pass">
-            <div class="flight-route-banner">
-                <div class="flight-route-point">
-                    <div class="flight-route-code">${escapeHtml(originCode)}</div>
-                    ${originName ? `<div class="flight-route-name" title="${escapeHtml(originName)}">${escapeHtml(originName)}</div>` : ''}
-                </div>
-                <div class="flight-route-mid">
-                    <i class="fa-solid fa-plane flight-route-icon"></i>
-                </div>
-                <div class="flight-route-point">
-                    <div class="flight-route-code">${escapeHtml(destCode)}</div>
-                    ${destName ? `<div class="flight-route-name" title="${escapeHtml(destName)}">${escapeHtml(destName)}</div>` : ''}
-                </div>
-            </div>
-
-            <div class="flight-times-grid">
-                <div class="flight-time-col">
-                    <div class="flight-time-heading"><i class="fa-solid fa-plane-departure"></i> Departure</div>
-                    ${depInfo.formattedDate ? `<div class="flight-time-date"><i class="fa-regular fa-calendar-days"></i> ${escapeHtml(depInfo.formattedDate)}</div>` : ''}
-                    ${stdTime !== '—' ? `<div class="flight-time-row"><span class="flight-time-label">Scheduled (STD)</span><span class="flight-time-val">${escapeHtml(stdTime)}</span></div>` : ''}
-                    ${atdTime !== '—' ? `<div class="flight-time-row"><span class="flight-time-label">Actual (ATD)</span><span class="flight-time-val highlight-atd">${escapeHtml(atdTime)}</span></div>` : ''}
-                    ${entity.origin_terminal ? `<div class="flight-gate-badge">Terminal ${escapeHtml(formatTerminal(entity.origin_terminal))}</div>` : ''}
-                </div>
-                <div class="flight-time-col">
-                    <div class="flight-time-heading"><i class="fa-solid fa-plane-arrival"></i> Arrival</div>
-                    ${arrInfo.formattedDate ? `<div class="flight-time-date"><i class="fa-regular fa-calendar-days"></i> ${escapeHtml(arrInfo.formattedDate)}</div>` : ''}
-                    ${staTime !== '—' ? `<div class="flight-time-row"><span class="flight-time-label">Scheduled (STA)</span><span class="flight-time-val">${escapeHtml(staTime)}</span></div>` : ''}
-                    ${ataTime !== '—' ? `<div class="flight-time-row"><span class="flight-time-label">Actual (ATA)</span><span class="flight-time-val highlight-ata">${escapeHtml(ataTime)}</span></div>` : ''}
-                    ${entity.dest_terminal ? `<div class="flight-gate-badge">Terminal ${escapeHtml(formatTerminal(entity.dest_terminal))}</div>` : ''}
-                </div>
-            </div>
-
-            ${(durationText || distanceText) ? `
-            <div class="flight-meta-bar">
-                ${durationText ? `<div class="flight-meta-item"><i class="fa-solid fa-clock"></i> Duration: ${escapeHtml(durationText)}</div>` : ''}
-                ${distanceText ? `<div class="flight-meta-item"><i class="fa-solid fa-route"></i> Distance: ${escapeHtml(distanceText)}</div>` : ''}
-            </div>` : ''}
-        </div>
-
-        ${(seatInfo || aircraftInfo || entity.reason || codeshareAliases.length) ? `
-        <div class="flight-details-grid">
-            ${seatInfo ? `
-            <div class="flight-detail-card">
-                <div class="flight-detail-icon"><i class="fa-solid fa-chair"></i></div>
-                <div class="flight-detail-info">
-                    <div class="flight-detail-label">Seat and cabin</div>
-                    <div class="flight-detail-value" title="${escapeHtml(seatInfo)}">${escapeHtml(seatInfo)}</div>
-                </div>
-            </div>` : ''}
-
-            ${aircraftInfo ? `
-            <div class="flight-detail-card">
-                <div class="flight-detail-icon"><i class="fa-solid fa-plane-up"></i></div>
-                <div class="flight-detail-info">
-                    <div class="flight-detail-label">Aircraft / registration</div>
-                    <div class="flight-detail-value" title="${escapeHtml(aircraftInfo)}">${escapeHtml(aircraftInfo)}</div>
-                </div>
-            </div>` : ''}
-
-            ${entity.reason ? `
-            <div class="flight-detail-card">
-                <div class="flight-detail-icon"><i class="fa-solid fa-compass"></i></div>
-                <div class="flight-detail-info">
-                    <div class="flight-detail-label">Travel purpose</div>
-                    <div class="flight-detail-value" title="${escapeHtml(entity.reason)}">${escapeHtml(entity.reason)}</div>
-                </div>
-            </div>` : ''}
-
+        ${seatInfo || aircraftInfo ? `
+        <div class="flight-facts">
+            ${seatInfo ? `<div><span>Seat &amp; cabin</span>${escapeHtml(seatInfo)}</div>` : ''}
+            ${aircraftInfo ? `<div><span>Aircraft</span>${escapeHtml(aircraftInfo)}</div>` : ''}
+        </div>` : ''}
+        ${trackHtml}
+        ${notesHtml}
+        ${(entity.reason || codeshareAliases.length) ? `
+        <div class="flight-extras">
+            ${entity.reason ? `<div><div class="flight-detail-label">Travel purpose</div>${escapeHtml(entity.reason)}</div>` : ''}
             ${codeshareAliases.length ? `
-            <div class="flight-detail-card flight-codeshare-card">
-                <div class="flight-detail-icon"><i class="fa-solid fa-code-branch"></i></div>
+            <div class="flight-codeshare-card">
                 <div class="flight-detail-info">
                     <div class="flight-detail-label">Codeshare numbers</div>
                     <div class="flight-alias-list">${codeshareAliases.map(alias => `
@@ -838,18 +813,23 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
             </div>` : ''}
         </div>` : ''}
 
-        ${trackHtml}
         ${weatherHtml}
-        ${notesHtml}
         ${connectionsHtml}
+        <div class="flight-hero-actions">
+            <button class="btn action-danger" type="button" aria-label="Delete ${escapeHtml(title)}" onclick="deleteCurrentEntityPanel(this)"><i class="fa-solid fa-trash" aria-hidden="true"></i><span class="action-label">Delete</span> flight</button>
+        </div>
     `;
 
-    document.getElementById('entity-panel-body').innerHTML = html;
-
-    // Trigger asynchronous track fetch & weather fetch after rendering
+    const body = document.getElementById('entity-panel-body');
+    body.innerHTML = html;
     loadAndRenderFlightTrack(entity);
-    if (entity.origin_icao) _fetchWeather(entity.origin_icao, 'weather-dep');
-    if (entity.dest_icao) _fetchWeather(entity.dest_icao, 'weather-arr');
+    const weather = body.querySelector('[data-weather]');
+    if (weather) weather.ontoggle = () => {
+        if (!weather.open || !weather.isConnected) return;
+        weather.ontoggle = null;
+        if (entity.origin_icao) _fetchWeather(entity.origin_icao, 'weather-dep');
+        if (entity.dest_icao) _fetchWeather(entity.dest_icao, 'weather-arr');
+    };
 }
 
 function calculateBearing(lat1, lon1, lat2, lon2) {
@@ -1006,6 +986,8 @@ function bindTrackViewer(map, controls, track, entity, bounds) {
         controls.replaceWith(playerSlot);
         const stage = dialog.querySelector('.track-stage');
         stage.append(canvas);
+        const restoreGestures = [map.dragging, map.touchZoom, map.doubleClickZoom].filter(handler => !handler.enabled());
+        restoreGestures.forEach(handler => handler.enable());
         dialog.append(controls);
         document.body.append(dialog);
         dialog.showModal();
@@ -1021,6 +1003,7 @@ function bindTrackViewer(map, controls, track, entity, bounds) {
         close = () => {
             observer.disconnect();
             if (toggle) controls.hidden = false;
+            restoreGestures.forEach(handler => handler.disable());
             mapSlot.replaceWith(canvas);
             playerSlot.replaceWith(controls);
             dialog.close();
@@ -1234,7 +1217,10 @@ async function loadAndRenderFlightTrack(entity, refresh = false) {
         controls.hidden = !hasRoute;
         focus.hidden = !hasRoute;
         if (!hasRoute) return;
-        const map = L.map(container, { zoomControl: false, scrollWheelZoom: false });
+        // Keep the preview scrollable with one finger. Full screen restores map gestures.
+        const touchPreview = matchMedia('(pointer: coarse)').matches;
+        const map = L.map(container, { zoomControl: false, scrollWheelZoom: false,
+            dragging: !touchPreview, touchZoom: !touchPreview, doubleClickZoom: !touchPreview });
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             maxZoom: 18, attribution: '© OpenStreetMap contributors'
         }).addTo(map);
@@ -1370,22 +1356,21 @@ function renderEntityPanel(payload) {
 }
 
 function _fetchWeather(icao, containerId) {
+    const el = document.getElementById(containerId);
     fetch(`/api/weather/metar/${encodeURIComponent(icao)}`)
         .then(r => {
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             return r.json();
         })
         .then(data => {
-            const el = document.getElementById(containerId);
-            if (!el) return;
+            if (!el?.isConnected) return;
             const body = el.querySelector('.weather-card-body');
             if (!body) return;
             body.classList.remove('weather-loading');
             body.innerHTML = _renderWeatherBody(data);
         })
         .catch(() => {
-            const el = document.getElementById(containerId);
-            if (!el) return;
+            if (!el?.isConnected) return;
             const body = el.querySelector('.weather-card-body');
             if (!body) return;
             body.classList.remove('weather-loading');
@@ -5161,6 +5146,7 @@ function bindMobileNavigation() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+    bindDetailGestures();
     bindMobileNavigation();
     try {
         console.log("FlightLog: App Initializing...");
