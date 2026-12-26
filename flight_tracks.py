@@ -66,6 +66,25 @@ def distance_km(point, airport_coords):
     return 12742 * math.asin(math.sqrt(min(1, a)))
 
 
+def planned_figures(flight):
+    """Scheduled minutes and great-circle km for values the record does not have yet.
+
+    Derived on every read and never stored, so they follow schedule changes and
+    cannot block the recorded values that arrive after landing.
+    """
+    minutes = km = None
+    if not flight.get('duration_scheduled') and flight.get('origin_timezone') and flight.get('dest_timezone'):
+        start = local_time(flight, 'std', 'origin')
+        end = local_time(flight, 'sta', 'dest')
+        if start and end and timedelta(0) < end - start < timedelta(days=1):
+            minutes = round((end - start).total_seconds() / 60)
+    if not flight.get('distance'):
+        origin, dest = airport(flight, 'origin'), airport(flight, 'dest')
+        if origin and dest:
+            km = round(distance_km(dict(lat=origin[0], lon=origin[1]), dest)) or None
+    return dict(duration_planned=minutes, distance_estimated=km)
+
+
 def parse_time(value):
     try:
         dt = datetime.fromisoformat(str(value))

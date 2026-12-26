@@ -758,14 +758,14 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
         ? `<div class="ticket-${key}"><div>${dep[key] ? render(dep[key]) : ''}</div><div>${arr[key] ? render(arr[key]) : ''}</div></div>` : '';
 
     // Duration & Distance
-    const durationMins = entity.duration_actual || entity.duration_scheduled;
+    const durationMins = flightMinutes(entity);
     let durationText = '';
     if (durationMins) {
         const hrs = Math.floor(durationMins / 60);
         const mins = durationMins % 60;
         durationText = hrs > 0 ? `${hrs}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`;
     }
-    const distanceText = entity.distance ? `${Number(entity.distance).toLocaleString()} km` : '';
+    const distanceText = flightDistanceText(entity);
 
     // Seat & Cabin
     const seatInfo = [entity.seat_number, entity.seat_type, entity.flight_class].filter(Boolean).join(' · ');
@@ -3046,6 +3046,12 @@ function formatFlightDuration(minutes) {
     return [hours && `${hours}h`, (rest || !hours) && `${rest}m`].filter(Boolean).join(' ');
 }
 
+// Estimated distance is marked so it cannot be mistaken for a recorded one.
+function flightDistanceText(flight) {
+    const km = flightDistanceKm(flight);
+    return km ? `${Number(flight.distance) ? '' : '≈ '}${km.toLocaleString('en-US')} km` : '';
+}
+
 function flightCardStatus(flight, now) {
     if (!flight.completed) return { kind: 'upcoming', text: departureReminder(flight, now) };
     const punctuality = flightPunctuality(flight);
@@ -3170,8 +3176,9 @@ function renderFlights() {
         const tr = document.createElement('tr');
         const formatTime = (iso) => escapeHtml(iso ? iso.replace('T', ' ').substring(0, 16) : '-');
         const displayDate = escapeHtml(String(f.std || f.date || '-').split(/[ T]/)[0]);
-        const distanceText = escapeHtml(f.distance ? `${f.distance} km` : '-');
-        const scheduledDuration = escapeHtml(f.duration_scheduled ? `${f.duration_scheduled} min` : '-');
+        const distanceText = escapeHtml(flightDistanceText(f) || '-');
+        const plannedMinutes = f.duration_scheduled || f.duration_planned;
+        const scheduledDuration = escapeHtml(plannedMinutes ? `${plannedMinutes} min` : '-');
         const actualDuration = escapeHtml(f.duration_actual ? `${f.duration_actual} min` : '-');
         const registration = f.registration ? escapeHtml(f.registration) : '-';
         const registrationLink = f.registration
@@ -3209,7 +3216,8 @@ function renderFlights() {
                 <span class="flight-route-name">${airport ? `${escapeHtml(airport)} · ` : ''}<span class="flight-route-terminal">${escapeHtml([formatTerminal(terminal), code].filter(Boolean).join(' · '))}</span></span>
             </div>`;
         };
-        const cardDuration = f.duration_actual || f.duration_scheduled;
+        const cardMinutes = flightMinutes(f);
+        const cardFigures = [cardMinutes && formatFlightDuration(cardMinutes), flightDistanceText(f)].filter(Boolean).join(' · ');
         if (groupByMonth && day.month !== currentMonth) {
             currentMonth = day.month;
             const count = monthCounts.get(day.month);
@@ -3226,7 +3234,7 @@ function renderFlights() {
                 <div class="flight-card-head"><span>${escapeHtml([nativeCityLabel(f.airline_name), f.flight_number].filter(Boolean).join(' · '))}</span>${status.text ? `<span class="flight-card-status is-${status.kind}">${escapeHtml(status.text)}</span>` : ''}</div>
                 <div class="flight-route-strip">
                     ${routePoint(f.origin_city_name, f.origin_name, f.origin_code, f.origin_terminal, f.std, f.atd)}
-                    <div class="flight-card-duration">${cardDuration ? escapeHtml(formatFlightDuration(cardDuration)) : ''}</div>
+                    <div class="flight-card-duration">${escapeHtml(cardFigures)}</div>
                     ${routePoint(f.dest_city_name, f.dest_name, f.dest_code, f.dest_terminal, f.sta, f.ata)}
                 </div>
                 <div class="flight-summary-main flight-summary-actions"><div><div class="flight-summary-number">${safe(f.flight_number)}</div>${codeshareNumbers.length ? `<div class="flight-codeshare-inline">Codeshare · ${codeshareNumbers.map(escapeHtml).join(' · ')}</div>` : ''}</div><div class="flight-summary-button-group"><button class="btn btn-sm flight-update-summary action-api" data-action-label="Update" aria-label="Update flight from AeroAPI" title="Update from AeroAPI"><i class="fa-solid fa-cloud-arrow-down"></i><span>API</span></button></div></div>
@@ -3933,16 +3941,6 @@ function airlineCategoryForFlight(flight) {
     return 'Other';
 }
 
-function distanceBucketForFlight(flight) {
-    const distance = Number(flight.distance || 0);
-    if (!distance) return 'Unknown';
-    if (distance < 500) return '<500 km';
-    if (distance < 1500) return '500-1,499 km';
-    if (distance < 4000) return '1,500-3,999 km';
-    if (distance < 7000) return '4,000-6,999 km';
-    return '7,000+ km';
-}
-
 function filterFlightsForInsight(kind, value, scope = 'selected') {
     const flights = scope === 'all' ? (State.cache.flights || []) : (State.journeyFlights || State.cache.flights || []);
     return flights.filter(flight => {
@@ -3950,7 +3948,7 @@ function filterFlightsForInsight(kind, value, scope = 'selected') {
         if (kind === 'year') return normalizeYear(flight.date) === String(value);
         if (kind === 'month') return normalizeMonth(flight.date) === String(value);
         if (kind === 'monthOfYear') return Number(String(flight.date || '').slice(5, 7)) === Number(value);
-        if (kind === 'distanceBucket') return distanceBucketForFlight(flight) === value;
+        if (kind === 'distanceBucket') return flightDistanceBucket(flight) === value;
         if (kind === 'cabin') return ((flight.flight_class || '').trim() || 'Unknown') === value;
         if (kind === 'seat') return journeySeatType(flight) === value;
         if (kind === 'dayNight') return journeyDayNight(flight) === value;
@@ -4061,11 +4059,13 @@ function renderJourneyHighlights(stats) {
     const totals = stats.totals || {};
     const records = stats.records || {};
     const topAirport = stats.top?.airports?.[0];
+    const plannedOnly = !stats.flown?.flights && stats.planned?.flights > 0;
+    const figures = plannedOnly ? stats.planned : totals;
     const cards = [
         {
             icon: 'fa-route',
-            label: 'Total distance',
-            value: formatKm(totals.distance),
+            label: plannedOnly ? 'Planned distance' : 'Total distance',
+            value: (plannedOnly && figures.distance ? '≈ ' : '') + formatKm(figures.distance),
             recordLabel: 'Longest flight',
             meta: records.longest_distance?.distance
                 ? `${formatKm(records.longest_distance.distance)} · ${routeLabel(records.longest_distance)}`
@@ -4076,8 +4076,8 @@ function renderJourneyHighlights(stats) {
         },
         {
             icon: 'fa-clock',
-            label: 'Total flight time',
-            value: formatHours(totals.duration),
+            label: plannedOnly ? 'Planned flight time' : 'Total flight time',
+            value: formatHours(figures.duration),
             recordLabel: 'Longest flight',
             meta: records.longest_duration?.duration
                 ? `${formatHours(records.longest_duration.duration)} · ${routeLabel(records.longest_duration)}`
@@ -4282,7 +4282,7 @@ function renderJourneyTrends(stats, scopedStats) {
         </article>
         <article class="journey-chart-card journey-chart-wide">
             <div class="stats-header">Yearly rhythm</div>
-            <p class="journey-chart-note">All trend charts below use all years and all flights, regardless of the filters above.</p>
+            <p class="journey-chart-note">All trend charts below use all years and all flights, regardless of the filters above. Upcoming flights use scheduled times and estimated distances.</p>
             <label class="journey-chart-note">Metric <select id="journey-year-metric"><option value="flights">Flights</option><option value="distance">Distance (km)</option><option value="hours">Hours</option></select></label>
             <div class="journey-chart-box"><canvas id="yearComboChart"></canvas></div>
         </article>
@@ -4824,9 +4824,12 @@ function renderJourneyHero(flights) {
     const summary = document.getElementById('journey-summary');
     
     if (count) count.textContent = `${flights.length.toLocaleString()} ${flights.length === 1 ? 'flight' : 'flights'}`;
-    if (summary) summary.textContent = State.journeyStatus === 'completed'
-        ? 'Missing durations use scheduled times.'
-        : 'Key figures may include planned flights.';
+    if (!summary) return;
+    const { flown, planned } = State.cache.stats;
+    const plannedText = `about ${formatKm(planned.distance)} and ${formatFlightDuration(planned.duration)}`;
+    summary.textContent = !planned.flights ? 'Missing durations use scheduled times.'
+        : !flown.flights ? 'Scheduled times and estimated direct distances.'
+        : `Distance and time cover completed flights. Upcoming flights add ${plannedText}.`;
 
 }
 

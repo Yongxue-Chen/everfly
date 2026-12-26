@@ -50,8 +50,8 @@ class JourneyLibraryInsightsTest(unittest.TestCase):
 
     def test_overview_combines_totals_and_records_in_three_cards(self):
         section = self.js.split("function renderJourneyHighlights(stats)", 1)[1].split("function destroyJourneyChart", 1)[0]
-        self.assertIn("label: 'Total distance'", section)
-        self.assertIn("label: 'Total flight time'", section)
+        self.assertIn("label: plannedOnly ? 'Planned distance' : 'Total distance'", section)
+        self.assertIn("label: plannedOnly ? 'Planned flight time' : 'Total flight time'", section)
         self.assertIn("label: 'Countries & airports'", section)
         self.assertNotIn("On-time performance", section)
         self.assertIn("recordLabel: 'Longest flight'", section)

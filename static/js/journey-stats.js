@@ -127,6 +127,20 @@ function journeyMissingFields(flight, isCompleted) {
     return missing;
 }
 
+// Recorded figures win. Planned time comes from the schedule; estimated distance is the great circle.
+function flightMinutes(flight) {
+    return Number(flight.duration_actual ?? flight.duration_scheduled ?? flight.duration_planned) || 0;
+}
+
+function flightDistanceKm(flight) {
+    return Number(flight.distance) || Number(flight.distance_estimated) || 0;
+}
+
+function flightDistanceBucket(flight) {
+    const km = flightDistanceKm(flight);
+    return !km ? 'Unknown' : km < 500 ? '<500 km' : km < 1500 ? '500-1,499 km' : km < 4000 ? '1,500-3,999 km' : km < 7000 ? '4,000-6,999 km' : '7,000+ km';
+}
+
 function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
     const stats = { totals: { flights: flights.length }, top: {}, breakdowns: { alliance: Object.create(null), manufacturer: Object.create(null) },
         records: {}, distributions: {}, quality: {} };
@@ -147,10 +161,12 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
     const dayNight = { Day: 0, Night: 0, Unknown: 0 };
     const departures = [], arrivals = [];
     let onTime = 0;
-    let distance = 0, duration = 0;
+    const flown = { flights: 0, distance: 0, duration: 0 }, planned = { flights: 0, distance: 0, duration: 0 };
+    const hasFlown = flights.some(f => isCompleted(f));
     for (const f of [...flights].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))) {
-        const km = Number(f.distance) || 0, minutes = Number(f.duration_actual ?? f.duration_scheduled) || 0;
-        distance += km; duration += minutes;
+        const km = flightDistanceKm(f), minutes = flightMinutes(f), done = isCompleted(f);
+        const total = done ? flown : planned;
+        total.flights++; total.distance += km; total.duration += minutes;
         const year = String(f.date || '').slice(0, 4), month = String(f.date || '').slice(0, 7);
         const validDate = /^\d{4}-\d{2}-\d{2}$/.test(f.date || '');
         if (validDate) {
@@ -180,11 +196,13 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
         for (const [kind, value] of [['alliance', f.airline_alliance], ['manufacturer', f.manufacturer]]) {
             if (value) stats.breakdowns[kind][value] = (stats.breakdowns[kind][value] || 0) + 1;
         }
-        const record = { ...f, origin: f.origin_code, dest: f.dest_code, duration: minutes };
-        if (km > Number(stats.records.longest_distance?.distance || 0)) stats.records.longest_distance = record;
-        if (minutes > Number(stats.records.longest_duration?.duration || 0)) stats.records.longest_duration = record;
-        const bucket = !km ? 'Unknown' : km < 500 ? '<500 km' : km < 1500 ? '500-1,499 km' : km < 4000 ? '1,500-3,999 km' : km < 7000 ? '4,000-6,999 km' : '7,000+ km';
-        buckets[bucket]++;
+        // A planned flight is only a record when nothing in this selection has been flown.
+        if (done || !hasFlown) {
+            const record = { ...f, origin: f.origin_code, dest: f.dest_code, distance: km, duration: minutes };
+            if (km > Number(stats.records.longest_distance?.distance || 0)) stats.records.longest_distance = record;
+            if (minutes > Number(stats.records.longest_duration?.duration || 0)) stats.records.longest_duration = record;
+        }
+        buckets[flightDistanceBucket(f)]++;
         dayNight[journeyDayNight(f)]++;
         for (const field of journeyMissingFields(f, isCompleted)) {
             const key = `missing_${field}`;
@@ -199,7 +217,8 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
         stats.top[key] = [...(rankings[key]?.values() || [])].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
         stats.totals[key] = rankings[key]?.size || 0;
     }
-    stats.totals.distance = distance; stats.totals.duration = duration;
+    stats.totals.distance = flown.distance; stats.totals.duration = flown.duration;
+    stats.flown = flown; stats.planned = planned;
     const route = stats.top.routes[0];
     if (route) stats.records.most_frequent_route = { route: route.name, count: route.count };
     const yearly = [...years.values()];

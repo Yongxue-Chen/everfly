@@ -3602,9 +3602,9 @@ def get_flight_entity(id):
     uid = g.user['id']
     entity = query_db('''
         SELECT f.*, oa.name AS origin_name, oa.iata_code AS origin_code,
-               oa.icao_code AS origin_icao,
+               oa.icao_code AS origin_icao, oa.lat AS origin_lat, oa.lon AS origin_lon, oa.timezone AS origin_timezone,
                da.name AS dest_name, da.iata_code AS dest_code,
-               da.icao_code AS dest_icao,
+               da.icao_code AS dest_icao, da.lat AS dest_lat, da.lon AS dest_lon, da.timezone AS dest_timezone,
                al.name AS airline_name, al.logo_url AS airline_logo_url,
                al.logo_source_url AS airline_logo_source_url,
                CONCAT(am.manufacturer, ' ', COALESCE(am.name, am.model)) AS aircraft_model
@@ -3617,6 +3617,7 @@ def get_flight_entity(id):
     ''', (uid, uid, uid, uid, id, uid), one=True)
     if entity:
         entity.pop('track_data', None)
+        entity.update(flight_tracks.planned_figures(entity))
         jobs = query_db("""
             SELECT job_type, status, run_at_utc FROM flight_aeroapi_jobs
             WHERE user_id = ? AND flight_id = ? AND status <> 'done'
@@ -3942,6 +3943,7 @@ def get_detailed_flights():
         item = dict(zip(col_names, row))
         item.pop('track_data', None)
         item['departure_utc'] = _journey_departure_utc(item)
+        item.update(flight_tracks.planned_figures(item))
         item['flight_aliases'] = aliases_by_flight.get(item['id'], [])
         item['codeshare_flight_numbers'] = ', '.join(
             alias['flight_number'] for alias in item['flight_aliases']

@@ -43,6 +43,19 @@ const punctual = [
 assert.equal(punctual.map(context.flightPunctuality).join(), 'onTime,onTime,delayed,delayed,onTime,,');
 const otp = context.aggregateJourneyStats(punctual, []).quality.on_time_performance;
 assert.deepEqual([otp.total_tracked, otp.on_time, otp.delayed, otp.on_time_rate], [5, 3, 2, 60]);
+const mixed = [
+    { id: 1, date: '2025-01-01', distance: 1000, duration_actual: 100, origin_code: 'AAA', dest_code: 'BBB' },
+    { id: 2, date: '2025-02-01', distance: 0, distance_estimated: 300, duration_scheduled: 60 },
+    { id: 3, date: '2099-01-01', distance_estimated: 9000, duration_planned: 700, origin_code: 'BBB', dest_code: 'CCC' }
+];
+const split = context.aggregateJourneyStats(mixed, [], completed);
+assert.equal(split.totals.distance, 1300);
+assert.equal(split.totals.duration, 160);
+assert.equal(JSON.stringify(split.planned), '{"flights":1,"distance":9000,"duration":700}');
+assert.equal(split.records.longest_distance.id, 1, 'A planned flight is not a record');
+assert.equal(split.distance_by_year.find(y => y.year === 2099).distance, 9000);
+assert.equal(split.distributions.route_distance_buckets.find(b => b.name === 'Unknown').count, 0);
+assert.equal(context.aggregateJourneyStats([mixed[2]], [], completed).records.longest_distance.distance, 9000);
 const empty = context.aggregateJourneyStats([], []);
 assert.equal(empty.totals.flights, 0);
 assert.equal(empty.quality.on_time_performance.on_time_rate, null);
