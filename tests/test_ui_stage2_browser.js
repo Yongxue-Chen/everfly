@@ -117,8 +117,28 @@ const fixture = [
         await page.setViewportSize({width:390,height:844});
         if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.UI_SCREENSHOT_DIR,'overview-merged-390.png'),fullPage:true});
         assert.equal(await page.locator('.journey-trends-panel').isVisible(),false);
-        assert.equal(await page.locator('.journey-recent-flight').count(),2);
+        assert.equal(await page.locator('.journey-recent-flight').count(),1);
+        assert.match(await page.innerText('.journey-next-ticket'),/TEST2/);
+        assert.match(await page.innerText('.next-heading'),/Upcoming \/ ongoing/);
+        await page.selectOption('#year-filter','2024');
+        assert.ok(await page.isHidden('#journey-next'));
+        await page.selectOption('#year-filter','all');
+        await page.selectOption('#journey-status-filter','completed');
+        assert.ok(await page.isHidden('#journey-next'));
+        await page.selectOption('#journey-status-filter','all');
+        await page.evaluate(()=>{
+            const first = {...State.cache.flights[1],flight_number:'SOON',departure_utc:new Date(Date.now()+5400000).toISOString()};
+            const later = {...first,flight_number:'LATER',departure_utc:new Date(Date.now()+9000000).toISOString()};
+            renderJourneyRecent([later, first], new Date());
+            renderJourneyNext(State.nextFlight,new Date());
+        });
+        assert.match(await page.innerText('.next-airline'),/SOON/);
+        assert.match(await page.innerText('.next-heading'),/In 1h 30m/);
+        assert.match(await page.innerText('.next-footer'),/Confirm departure terminal/);
+        assert.match(await page.innerText('.journey-recent-flight'),/LATER/);
+        await page.evaluate(()=>updateJourneyScope());
         await page.locator('[data-journey-tab="statistics"]').click();
+        assert.ok(await page.isHidden('#journey-next'));
         const trendSnapshot = () => page.evaluate(() => JSON.stringify({
             charts: ['yearComboChart','footprintGrowthChart','monthlyChart'].map(id => Chart.getChart(id).data),
             months: document.querySelector('.month-of-year-grid').innerHTML,
@@ -473,6 +493,8 @@ const fixture = [
         assert.equal(await page.locator('#entity-panel-body').evaluate(el=>el.scrollTop),0);
         await swipeDetail(170,28,0,130);
         assert.ok(await page.isHidden('#entity-panel'));
+        await page.click('.journey-next-all');
+        assert.equal(new URL(page.url()).pathname,'/flights/upcoming');
         assert.deepEqual(nativeDialogs,[],'Routine interactions must not use blocking browser dialogs');
         assert.deepEqual(errors,[]);
         console.log('Stage 2 browser checks passed: six widths, tabs, scope, charts, map, metric switch, empty data.');

@@ -3811,9 +3811,9 @@ function renderJourneyHighlights(stats) {
         {
             icon: 'fa-plane-arrival',
             label: 'On-time performance',
-            value: otp.total_tracked ? `${otp.on_time_rate}% on-time` : 'No actual arrival data',
+            value: otp.total_tracked ? `${otp.on_time_rate}%` : '—',
             recordLabel: 'Tracked flights',
-            meta: otp.total_tracked ? `${otp.total_tracked} tracked · Dep ${otp.avg_departure_delay}m / Arr ${otp.avg_arrival_delay}m delay` : '0',
+            meta: otp.total_tracked ? `${otp.total_tracked} tracked · Dep ${otp.avg_departure_delay}m / Arr ${otp.avg_arrival_delay}m delay` : 'No actual arrival data',
             flights: () => filterFlightsForInsight('delayed')
         },
     ];
@@ -4476,8 +4476,10 @@ function renderJourneyHero(flights) {
     const count = document.getElementById('journey-flight-count');
     const summary = document.getElementById('journey-summary');
     
-    if (count) count.textContent = `${flights.length.toLocaleString()} flights`;
-    if (summary) summary.textContent = State.journeyStatus === 'completed' ? 'Completed flights · Scheduled duration used when actual duration is missing' : 'Includes unfinished flights · Distance and duration may be planned values';
+    if (count) count.textContent = `${flights.length.toLocaleString()} ${flights.length === 1 ? 'flight' : 'flights'}`;
+    if (summary) summary.textContent = State.journeyStatus === 'completed'
+        ? 'Missing durations use scheduled times.'
+        : 'Distance and time may include planned flights.';
 
 }
 
@@ -4528,11 +4530,15 @@ function updateJourneyScope() {
     renderHeaderStats(State.journeyFlights);
     renderJourneyHighlights(State.cache.stats);
     document.getElementById('journey-scope-note').textContent = 'Filters apply to your overview and profile. Trends include all flights.';
-    renderJourneyRecent(State.journeyFlights);
+    const zones = new Map();
+    State.pendingCount = State.cache.flights.filter(f => !isProfileFlightCompleted(f, now, zones)).length;
+    renderJourneyRecent(State.journeyFlights, now);
     showJourneyTab();
 }
 
 function showJourneyTab() {
+    document.querySelector('.journey-lead').classList.toggle('is-overview', State.journeyTab === 'overview');
+    renderJourneyNext(State.nextFlight, new Date());
     if (State.journeyTab !== 'overview') resetMainMapFocus();
     document.querySelectorAll('[data-journey-view]').forEach(section => { section.hidden = section.dataset.journeyView !== State.journeyTab; });
     document.querySelectorAll('[data-journey-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.journeyTab === State.journeyTab)));
@@ -4546,17 +4552,86 @@ function showJourneyTab() {
     }
 }
 
-function renderJourneyRecent(flights) {
+function journeyDepartureOrder(flight) {
+    const utc = Date.parse(flight.departure_utc);
+    if (Number.isFinite(utc)) return utc;
+    // Sort incomplete records by their calendar date, without inventing a countdown.
+    const day = Date.parse(flight.date);
+    return Number.isFinite(day) ? day : Infinity;
+}
+
+function departureReminder(flight, now) {
+    const remaining = Date.parse(flight.departure_utc) - now.getTime();
+    if (!Number.isFinite(remaining)) return 'Upcoming / ongoing';
+    if (remaining <= 0) return flight.atd || flight.dep_time_actual ? 'Departed' : 'Scheduled departure passed';
+    const minutes = Math.ceil(remaining / 60000);
+    const hours = Math.floor(minutes / 60);
+    if (hours >= 48) return `In ${Math.floor(hours / 24)} days`;
+    return 'In ' + [hours && hours + 'h', minutes % 60 && minutes % 60 + 'm'].filter(Boolean).join(' ');
+}
+
+function renderJourneyNext(flight, now) {
+    const panel = document.getElementById('journey-next');
+    panel.hidden = !flight || State.journeyTab !== 'overview';
+    if (panel.hidden) return;
+    const ticket = panel.querySelector('.journey-next-ticket');
+    const actual = flight.atd || flight.dep_time_actual;
+    const departure = parseDateTime(actual || flight.std || flight.dep_time_scheduled, flight.date);
+    const arrival = parseDateTime(flight.sta || flight.arr_time_scheduled);
+    const reminder = departureReminder(flight, now);
+    const remaining = Date.parse(flight.departure_utc) - now.getTime();
+    const soon = remaining > 0 && remaining <= 86400000;
+    const terminal = formatTerminal(flight.origin_terminal);
+    const hints = [
+        terminal ? 'Terminal ' + terminal : soon ? 'Confirm departure terminal' : '',
+        flight.seat_number ? 'Seat ' + flight.seat_number : '',
+    ];
+    const stop = (code, time, label) => `
+        <span class="next-stop"><strong>${escapeHtml(code || '—')}</strong>
+            <span>${escapeHtml(time.timeStr)} <small>${time.timeStr === '—' ? '' : label}</small></span>
+            <small>${escapeHtml(time.formattedDate)}</small>
+        </span>`;
+    ticket.innerHTML = `
+        <span class="next-heading"><span>${remaining <= 0 ? 'Current flight' : 'Next flight'}</span>
+            <b>${reminder}</b></span>
+        <span class="next-airline">${escapeHtml([flight.flight_number, flight.airline_name].filter(Boolean).join(' · '))}</span>
+        <span class="next-route">
+            ${stop(flight.origin_code, departure, actual ? 'Actual' : 'Scheduled')}
+            <i class="fa-solid fa-plane" aria-hidden="true"></i>
+            ${stop(flight.dest_code, arrival, 'Scheduled')}
+        </span>
+        <span class="next-footer"><span>${escapeHtml([...hints, 'Local times'].join(' · '))}</span>
+            <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></span>`;
+    ticket.onclick = () => openEntityPanel('flights', flight.id);
+}
+
+function refreshJourneyClock() {
+    if (document.hidden || State.currentView !== 'profile' || State.journeyTab !== 'overview' || !State.journeyFlights) return;
+    const now = new Date();
+    const zones = new Map();
+    const pending = State.cache.flights.filter(f => !isProfileFlightCompleted(f, now, zones));
+    if (pending.length !== State.pendingCount && !State.focusedTrack) updateJourneyScope();
+    else renderJourneyNext(State.nextFlight, now);
+}
+
+function renderJourneyRecent(flights, now) {
     const container = document.getElementById('journey-recent');
     container.replaceChildren();
-    const now = new Date();
-    const completed = flights.filter(f => isProfileFlightCompleted(f, now)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, 3);
-    const pending = flights.filter(f => !isProfileFlightCompleted(f, now)).sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))).slice(0, 3);
-    for (const [title, rows] of [['Recent flights', completed], ['Upcoming / ongoing', pending]]) {
-        if (State.journeyStatus === 'completed' && title === 'Upcoming / ongoing') continue;
-        if (State.journeyStatus === 'pending' && title === 'Recent flights') continue;
+    const completed = [], pending = [];
+    const zones = new Map();
+    for (const flight of flights) {
+        (isProfileFlightCompleted(flight, now, zones) ? completed : pending).push(flight);
+    }
+    completed.sort((a,b) => journeyDepartureOrder(b) - journeyDepartureOrder(a));
+    pending.sort((a,b) => journeyDepartureOrder(a) - journeyDepartureOrder(b));
+    State.nextFlight = pending.shift();
+    const groups = [];
+    if (pending.length) groups.push(['Coming up', pending.slice(0,3)]);
+    if (completed.length) groups.push(['Recent flights', completed.slice(0,3)]);
+    container.classList.toggle('is-empty', !groups.length && !!State.nextFlight);
+    if (!groups.length && !State.nextFlight) groups.push(['Flights', []]);
+    for (const [title, rows] of groups) {
         const card = document.createElement('article');
-        if (title === 'Upcoming / ongoing' && rows.length) card.className = 'has-upcoming';
         card.innerHTML = `<h2>${title}</h2>`;
         if (!rows.length) card.insertAdjacentHTML('beforeend', '<p>No flights in this scope.</p>');
         rows.forEach(f => {
@@ -5147,6 +5222,8 @@ function bindMobileNavigation() {
 
 window.addEventListener('DOMContentLoaded', () => {
     bindDetailGestures();
+    setInterval(refreshJourneyClock, 60000);
+    document.addEventListener('visibilitychange', refreshJourneyClock);
     bindMobileNavigation();
     try {
         console.log("FlightLog: App Initializing...");

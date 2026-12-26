@@ -22,7 +22,7 @@
         const CURRENT_USER = {{ user| tojson | safe }};
         const CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
-    <link rel="stylesheet" href="/static/css/style.css?v=details-1">
+    <link rel="stylesheet" href="/static/css/style.css?v=journey-1">
 </head>
 
 <body>
@@ -78,17 +78,23 @@
                         <label>Flight status <select id="journey-status-filter"><option value="all">All flights</option><option value="completed">Completed</option><option value="pending">Upcoming / ongoing</option></select></label>
                     </div>
                 </div>
-                <section id="journey-hero" class="journey-hero" aria-label="Flight journey overview">
-                    <div class="journey-hero-copy">
-                        <span class="journey-eyebrow">Flight overview</span>
-                        <h1 id="journey-flight-count">Flight journey</h1>
-                        <p id="journey-summary">Loading your aviation archive...</p>
-                    </div>
-                    <div class="journey-overview-records">
-                        <div class="stats-header">Key figures</div>
-                        <div id="journey-highlights" class="journey-highlights"></div>
-                    </div>
-                </section>
+                <div class="journey-lead">
+                    <section id="journey-next" aria-label="Next flight" hidden>
+                        <button class="journey-next-ticket" type="button"></button>
+                        <button class="journey-next-all" type="button" onclick="navigateTo('flights', true, '/flights/upcoming')">All upcoming flights <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                    </section>
+                    <section id="journey-hero" class="journey-hero" aria-label="Flight journey overview">
+                        <div class="journey-hero-copy">
+                            <span class="journey-eyebrow">Flight overview</span>
+                            <h1 id="journey-flight-count">Flight journey</h1>
+                            <p id="journey-summary">Loading your aviation archive...</p>
+                        </div>
+                        <div class="journey-overview-records">
+                            <div class="stats-header">Key figures</div>
+                            <div id="journey-highlights" class="journey-highlights"></div>
+                        </div>
+                    </section>
+                </div>
                 <section class="journey-highlight-panel journey-insights journey-summary-panel" data-journey-view="statistics" hidden aria-label="Journey highlights and profile insights">
                     <div class="journey-section-heading"><div><span class="journey-eyebrow">Profile</span><h2>Your flight profile</h2></div></div>
                     <div class="journey-summary-grid">
@@ -273,7 +279,7 @@
     </aside>
 
     <script src="/static/js/journey-stats.js?v=ui-stage2-3"></script>
-    <script src="/static/js/app.js?v=details-1"></script>
+    <script src="/static/js/app.js?v=journey-1"></script>
 </body>
 
 </html>

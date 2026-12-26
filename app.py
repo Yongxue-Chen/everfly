@@ -3819,6 +3819,31 @@ def get_aircraft_model_entity(id):
 
 # --- End Entity Detail APIs ---
 
+def _journey_departure_utc(flight):
+    """Return a reliable instant only when the local departure is unambiguous."""
+    value = next((flight.get(key) for key in ('atd', 'dep_time_actual', 'std', 'dep_time_scheduled')
+                  if flight.get(key)), None)
+    if not value:
+        return None
+    text = str(value).strip()
+    if re.fullmatch(r'\d{4}', text):
+        text = text[:2] + ':' + text[2:]
+    if re.fullmatch(r'\d{2}:\d{2}(:\d{2})?', text):
+        text = f"{flight.get('date')} {text}"
+    if not re.match(r'\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}', text):
+        return None
+    try:
+        departure = datetime.fromisoformat(text.replace('Z', '+00:00'))
+        if departure.tzinfo is None:
+            if not flight.get('origin_timezone'):
+                return None
+            zone = pytz.timezone(flight['origin_timezone'])
+            departure = zone.localize(departure, is_dst=None)
+        return departure.astimezone(pytz.utc).isoformat()
+    except (ValueError, OverflowError, pytz.UnknownTimeZoneError, pytz.InvalidTimeError):
+        return None
+
+
 @app.route('/api/flights/detailed', methods=['GET'])
 @login_required
 def get_detailed_flights():
@@ -3826,7 +3851,7 @@ def get_detailed_flights():
     uid = g.user['id']
     cursor = conn.execute('''
         SELECT f.*,
-               oa.iata_code as origin_code, oa.name as origin_name, oa.lat as origin_lat, oa.lon as origin_lon, oa.city_id as origin_city_id,
+               oa.iata_code as origin_code, oa.name as origin_name, oa.lat as origin_lat, oa.lon as origin_lon, oa.city_id as origin_city_id, oa.timezone as origin_timezone,
                da.iata_code as dest_code, da.name as dest_name, da.lat as dest_lat, da.lon as dest_lon, da.city_id as dest_city_id, da.timezone as dest_timezone,
                al.name as airline_name, al.iata_code as airline_iata_code, al.icao_code as airline_icao_code,
                al.alliance as airline_alliance, al.country as airline_country, al.frequent_flyer_program as airline_ff_program,
@@ -3855,6 +3880,7 @@ def get_detailed_flights():
     for row in cursor.fetchall():
         item = dict(zip(col_names, row))
         item.pop('track_data', None)
+        item['departure_utc'] = _journey_departure_utc(item)
         item['flight_aliases'] = aliases_by_flight.get(item['id'], [])
         item['codeshare_flight_numbers'] = ', '.join(
             alias['flight_number'] for alias in item['flight_aliases']
