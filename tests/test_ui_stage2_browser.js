@@ -271,7 +271,8 @@ const fixture = [
         assert.equal(await page.evaluate(()=>State.cache.stats.totals.flights),2);
         await page.selectOption('#year-filter','2099');
         assert.equal(await page.evaluate(()=>filterFlightsForInsight('all').length),1);
-        assert.equal(await page.evaluate(()=>Chart.getChart('seatDonutChart').data.datasets[0].data[3]),1);
+        assert.equal(await page.evaluate(()=>Chart.getChart('seatDonutChart').data.datasets[0].data[3]),0);
+        assert.equal(await page.evaluate(()=>filterFlightsForInsight('seat','Unknown').length + filterFlightsForInsight('cabin','Unknown').length),0,'Upcoming flights are not unknown');
         await page.selectOption('#journey-status-filter','completed');
         assert.equal(await page.evaluate(()=>State.cache.stats.totals.flights),0);
         assert.equal(await page.locator('.donut-sample-count').first().textContent(),'No data available');

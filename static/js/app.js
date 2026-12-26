@@ -3941,6 +3941,16 @@ function airlineCategoryForFlight(flight) {
     return 'Other';
 }
 
+// Cabin and seat are often unset before departure: only a completed flight counts as Unknown.
+function flightCabinInsight(flight) {
+    return (flight.flight_class || '').trim() || (isProfileFlightCompleted(flight) ? 'Unknown' : null);
+}
+
+function flightSeatInsight(flight) {
+    const seat = journeySeatType(flight);
+    return seat !== 'Unknown' || isProfileFlightCompleted(flight) ? seat : null;
+}
+
 function filterFlightsForInsight(kind, value, scope = 'selected') {
     const flights = scope === 'all' ? (State.cache.flights || []) : (State.journeyFlights || State.cache.flights || []);
     return flights.filter(flight => {
@@ -3949,8 +3959,8 @@ function filterFlightsForInsight(kind, value, scope = 'selected') {
         if (kind === 'month') return normalizeMonth(flight.date) === String(value);
         if (kind === 'monthOfYear') return Number(String(flight.date || '').slice(5, 7)) === Number(value);
         if (kind === 'distanceBucket') return flightDistanceBucket(flight) === value;
-        if (kind === 'cabin') return ((flight.flight_class || '').trim() || 'Unknown') === value;
-        if (kind === 'seat') return journeySeatType(flight) === value;
+        if (kind === 'cabin') return flightCabinInsight(flight) === value;
+        if (kind === 'seat') return flightSeatInsight(flight) === value;
         if (kind === 'dayNight') return journeyDayNight(flight) === value;
         if (kind === 'route') return `${flight.origin_code}-${flight.dest_code}` === value;
         if (kind === 'airlineCategory') return airlineCategoryForFlight(flight) === value;
@@ -4395,10 +4405,9 @@ function renderJourneyTrends(stats, scopedStats) {
     const flights = State.journeyFlights || State.cache.flights || [];
     
     flights.forEach(f => {
-        const cls = (f.flight_class || '').trim() || 'Unknown';
-        cabinCounts[cls] = (cabinCounts[cls] || 0) + 1;
-        
-        seatCounts[journeySeatType(f)]++;
+        const cabin = flightCabinInsight(f), seat = flightSeatInsight(f);
+        if (cabin) cabinCounts[cabin] = (cabinCounts[cabin] || 0) + 1;
+        if (seat) seatCounts[seat]++;
     });
 
     renderJourneyChart('classDonutChart', {

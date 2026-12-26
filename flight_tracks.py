@@ -32,7 +32,7 @@ def identity(flight):
             ('flight_number', 'date', 'origin_airport_id', 'dest_airport_id')]
 
 
-def local_time(flight, key, side):
+def local_time(flight, key, side, fold=0):
     value = str(flight.get(key) or '')
     if not value:
         return None
@@ -41,7 +41,7 @@ def local_time(flight, key, side):
     try:
         dt = datetime.fromisoformat(value)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=ZoneInfo(flight.get(side + '_timezone') or 'UTC'))
+            dt = dt.replace(tzinfo=ZoneInfo(flight.get(side + '_timezone') or 'UTC'), fold=fold)
         return dt.astimezone(UTC)
     except (ValueError, ZoneInfoNotFoundError):
         return None
@@ -66,18 +66,56 @@ def distance_km(point, airport_coords):
     return 12742 * math.asin(math.sqrt(min(1, a)))
 
 
+DURATION_FIELDS = {'duration_scheduled': ('std', 'sta'), 'duration_actual': ('atd', 'ata')}
+
+
+def minutes_between(start, end):
+    """Whole minutes between two instants, matching the HH:MM times shown; None if implausible."""
+    if not start or not end:
+        return None
+    gap = end.replace(second=0, microsecond=0) - start.replace(second=0, microsecond=0)
+    return int(gap.total_seconds() // 60) if timedelta(0) < gap < timedelta(days=1) else None
+
+
+def duration_options(flight, departure, arrival):
+    """Possible durations of a local departure/arrival pair, most likely first.
+
+    None means it cannot be calculated (a time or timezone is missing). An empty list
+    means the times contradict each other. Several values only occur when a local time
+    happens twice because clocks go back.
+    """
+    if not flight.get('origin_timezone') or not flight.get('dest_timezone'):
+        return None
+    starts = [local_time(flight, departure, 'origin', fold) for fold in (0, 1)]
+    ends = [local_time(flight, arrival, 'dest', fold) for fold in (0, 1)]
+    if not starts[0] or not ends[0]:
+        return None
+    options = [minutes_between(start, end) for start in starts for end in ends]
+    return list(dict.fromkeys(value for value in options if value))
+
+
+def duration_updates(flight):
+    """Stored durations that disagree with the flight's own times, with the right values."""
+    updates = {}
+    for field, (departure, arrival) in DURATION_FIELDS.items():
+        options = duration_options(flight, departure, arrival)
+        if options is None or flight.get(field) in options:
+            continue
+        value = options[0] if options else None
+        if value != flight.get(field):
+            updates[field] = value
+    return updates
+
+
 def planned_figures(flight):
     """Scheduled minutes and great-circle km for values the record does not have yet.
 
-    Derived on every read and never stored, so they follow schedule changes and
-    cannot block the recorded values that arrive after landing.
+    Derived on every read, so an estimate can never block the recorded distance
+    that arrives after landing.
     """
     minutes = km = None
-    if not flight.get('duration_scheduled') and flight.get('origin_timezone') and flight.get('dest_timezone'):
-        start = local_time(flight, 'std', 'origin')
-        end = local_time(flight, 'sta', 'dest')
-        if start and end and timedelta(0) < end - start < timedelta(days=1):
-            minutes = round((end - start).total_seconds() / 60)
+    if not flight.get('duration_scheduled'):
+        minutes = next(iter(duration_options(flight, 'std', 'sta') or []), None)
     if not flight.get('distance'):
         origin, dest = airport(flight, 'origin'), airport(flight, 'dest')
         if origin and dest:

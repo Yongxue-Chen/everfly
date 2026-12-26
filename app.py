@@ -1221,20 +1221,6 @@ def create_crud_routes(endpoint, table_name, columns):
         # Special logic for flights duration
         if table_name == 'flights':
             valid_data = normalize_flight_payload(valid_data)
-            conn = database.get_db()
-            try:
-                origin_id = valid_data.get('origin_airport_id')
-                dest_id = valid_data.get('dest_airport_id')
-                if origin_id and dest_id:
-
-                    if valid_data.get('std') and valid_data.get('sta') and not valid_data.get('duration_scheduled'):
-                        valid_data['duration_scheduled'] = _calc_duration_minutes(conn, origin_id, dest_id, valid_data['std'], valid_data['sta'])
-                    if valid_data.get('atd') and valid_data.get('ata') and not valid_data.get('duration_actual'):
-                        valid_data['duration_actual'] = _calc_duration_minutes(conn, origin_id, dest_id, valid_data['atd'], valid_data['ata'])
-            except Exception as e:
-                print(f"Error calculating duration: {e}")
-            # finally:
-            #    conn.close() # Managed by teardown
 
         if table_name == 'cities':
             derived_continent = continent_from_country_code(valid_data.get('country_code'))
@@ -1253,10 +1239,11 @@ def create_crud_routes(endpoint, table_name, columns):
             validate_tenant_relationships(database.get_db(), table_name, valid_data, g.user['id'])
             new_id = execute_db(f"INSERT INTO {table_name} ({cols}) VALUES ({placeholders})", values)
             if table_name == 'flights':
+                conn = database.get_db()
+                _sync_flight_durations(conn, g.user['id'], new_id)
                 if codeshare_aliases is not None:
-                    conn = database.get_db()
                     replace_flight_codeshares(conn, g.user['id'], new_id, codeshare_aliases)
-                    conn.commit()
+                conn.commit()
                 safely_schedule_flight_aeroapi_jobs(database.get_db(), g.user['id'], new_id)
                 _safely_auto_update_new_flight(new_id)
             new_item = query_db(f"SELECT * FROM {table_name} WHERE id = ? AND user_id = ?", (new_id, g.user['id']), one=True)
@@ -1292,28 +1279,13 @@ def create_crud_routes(endpoint, table_name, columns):
         # Special logic for flights duration
         if table_name == 'flights':
             valid_data = normalize_flight_payload(valid_data)
-            conn = database.get_db()
-            try:
-                # Fetch existing to compare or fill
-                cur = conn.execute("SELECT origin_airport_id, dest_airport_id, std, sta, atd, ata FROM flights WHERE id = ? AND user_id = ?", (id, g.user['id']))
-                row = cur.fetchone()
-                if row:
-                    merged = {
-                        'origin_airport_id': valid_data.get('origin_airport_id', row[0]),
-                        'dest_airport_id': valid_data.get('dest_airport_id', row[1]),
-                        'std': valid_data.get('std', row[2]),
-                        'sta': valid_data.get('sta', row[3]),
-                        'atd': valid_data.get('atd', row[4]),
-                        'ata': valid_data.get('ata', row[5])
-                    }
-                    if merged['std'] and merged['sta'] and not valid_data.get('duration_scheduled'):
-                        valid_data['duration_scheduled'] = _calc_duration_minutes(conn, merged['origin_airport_id'], merged['dest_airport_id'], merged['std'], merged['sta'])
-                    if merged['atd'] and merged['ata'] and not valid_data.get('duration_actual'):
-                        valid_data['duration_actual'] = _calc_duration_minutes(conn, merged['origin_airport_id'], merged['dest_airport_id'], merged['atd'], merged['ata'])
-            except Exception as e:
-                 print(f"Error calculating duration update: {e}")
-            # finally:
-            #    conn.close() # Managed by teardown
+            # Durations follow the times (see _sync_flight_durations). Removing a time also
+            # removes the duration that was calculated from it.
+            previous = query_db("SELECT std, sta, atd, ata FROM flights WHERE id = ? AND user_id = ?",
+                                (id, g.user['id']), one=True) or {}
+            for field, times in flight_tracks.DURATION_FIELDS.items():
+                if any(key in valid_data and not valid_data[key] and previous.get(key) for key in times):
+                    valid_data[field] = None
 
         if table_name == 'cities' and 'country_code' in valid_data:
             derived_continent = continent_from_country_code(valid_data.get('country_code'))
@@ -1331,11 +1303,16 @@ def create_crud_routes(endpoint, table_name, columns):
                 validate_tenant_relationships(database.get_db(), table_name, valid_data, g.user['id'])
                 execute_db(f"UPDATE {table_name} SET {set_clause} WHERE id = ? AND user_id = ?", values)
             if table_name == 'flights':
+                conn = database.get_db()
+                _sync_flight_durations(conn, g.user['id'], id)
                 if codeshare_aliases is not None:
-                    conn = database.get_db()
                     replace_flight_codeshares(conn, g.user['id'], id, codeshare_aliases)
-                    conn.commit()
+                conn.commit()
                 safely_schedule_flight_aeroapi_jobs(database.get_db(), g.user['id'], id)
+            if table_name == 'airports' and 'timezone' in valid_data:
+                conn = database.get_db()
+                _sync_airport_flight_durations(conn, g.user['id'], id)
+                conn.commit()
             updated_item = query_db(f"SELECT * FROM {table_name} WHERE id = ? AND user_id = ?", (id, g.user['id']), one=True)
             return jsonify(updated_item)
         except ValueError as e:
@@ -1503,46 +1480,43 @@ from datetime import datetime
 import pytz
 import airlines_data
 
-def _calc_duration_minutes(conn, origin_id, dest_id, dep_str, arr_str):
-    """Calculate duration in minutes considering timezones."""
-    if not dep_str or not arr_str: return None
-    try:
-        # Get Timezones
-        def get_tz(aid):
-            cur = conn.execute('''
-                SELECT c.timezone FROM airports a 
-                JOIN cities c ON a.city_id = c.id 
-                WHERE a.id = ? AND a.user_id = ?
-            ''', (aid, g.user['id']))
-            row = cur.fetchone()
-            return row[0] if row else 'UTC'
-        
-        origin_tz_name = get_tz(origin_id)
-        dest_tz_name = get_tz(dest_id)
-        
-        # Parse Dates (Try with/without T)
-        def parse_dt(dt_str, tz_name):
-            dt_str = dt_str.replace('T', ' ')
-            # Fallback formats
-            fmts = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"]
-            for fmt in fmts:
-                try:
-                    dt = datetime.strptime(dt_str, fmt)
-                    tz = pytz.timezone(tz_name)
-                    return tz.localize(dt)
-                except:
-                    pass
-            return None
+def _sync_flight_durations(conn, uid, flight_id):
+    """Make the stored durations match the times now on the flight.
 
-        dep_dt = parse_dt(dep_str, origin_tz_name)
-        arr_dt = parse_dt(arr_str, dest_tz_name)
-        
-        if dep_dt and arr_dt:
-            diff = arr_dt - dep_dt
-            return int(diff.total_seconds() / 60)
-    except Exception as e:
-        print(f"Duration calc error: {e}")
-    return None
+    Every path that writes flight times calls this after writing, so durations have a
+    single source whichever way the times arrived. Does not commit.
+    """
+    columns = ('date', 'std', 'sta', 'atd', 'ata', 'duration_scheduled', 'duration_actual',
+               'origin_timezone', 'dest_timezone')
+    row = conn.execute("""
+        SELECT f.date, f.std, f.sta, f.atd, f.ata, f.duration_scheduled, f.duration_actual,
+               oa.timezone, da.timezone
+        FROM flights f
+        LEFT JOIN airports oa ON f.origin_airport_id = oa.id AND oa.user_id = f.user_id
+        LEFT JOIN airports da ON f.dest_airport_id = da.id AND da.user_id = f.user_id
+        WHERE f.id = ? AND f.user_id = ?
+    """, (flight_id, uid)).fetchone()
+    updates = flight_tracks.duration_updates(dict(zip(columns, row))) if row else {}
+    if updates:
+        conn.execute(f"UPDATE flights SET {', '.join(f'{field} = ?' for field in updates)} WHERE id = ? AND user_id = ?",
+                     (*updates.values(), flight_id, uid))
+    return updates
+
+
+def _sync_airport_flight_durations(conn, uid, airport_id):
+    """An airport's timezone changed: recalculate the flights that use it."""
+    rows = conn.execute("SELECT id FROM flights WHERE user_id = ? AND (origin_airport_id = ? OR dest_airport_id = ?)",
+                        (uid, airport_id, airport_id)).fetchall()
+    for row in rows:
+        _sync_flight_durations(conn, uid, row[0])
+
+
+def _utc_text_minutes(start, end):
+    """Duration between two AeroAPI timestamps."""
+    try:
+        return flight_tracks.minutes_between(dateutil.parser.parse(start), dateutil.parser.parse(end))
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 @app.route('/api/import/<table_name>', methods=['POST'])
 @login_required
@@ -1858,12 +1832,6 @@ def import_csv(table_name):
                          except:
                              pass
 
-                if origin_id and dest_id:
-                    if std and sta and not normalized_row.get('duration_scheduled'):
-                        normalized_row['duration_scheduled'] = _calc_duration_minutes(conn, origin_id, dest_id, std, sta)
-                    if atd and ata and not normalized_row.get('duration_actual'):
-                        normalized_row['duration_actual'] = _calc_duration_minutes(conn, origin_id, dest_id, atd, ata)
-
             # 3. Prepare Final Data
             valid_data = normalize_entity_names(table_name, {k: v for k, v in normalized_row.items() if k in target_cols})
             
@@ -1878,7 +1846,9 @@ def import_csv(table_name):
 
             try:
                 validate_tenant_relationships(conn, table_name, valid_data, g.user['id'])
-                conn.execute(f"INSERT INTO {table_name} ({cols}) VALUES ({placeholders})", values)
+                cur = conn.execute(f"INSERT INTO {table_name} ({cols}) VALUES ({placeholders})", values)
+                if table_name == 'flights':
+                    _sync_flight_durations(conn, g.user['id'], cur.lastrowid)
                 success_count += 1
             except Exception as e:
                 errors.append(f"Row {i+1}: {str(e)}")
@@ -3012,36 +2982,9 @@ def calculate_duration():
         if not origin_row or not dest_row:
              return jsonify({'error': 'Airports not found'}), 404
 
-        tz_origin_str = origin_row[0]
-        tz_dest_str = dest_row[0]
-
-        # Parse Naive
-        dt_start = dateutil.parser.parse(start_str)
-        dt_end = dateutil.parser.parse(end_str)
-
-        # Localize
-        if tz_origin_str:
-            try:
-                tz_origin = pytz.timezone(tz_origin_str)
-                # If dt_start is naive, localize it
-                if dt_start.tzinfo is None:
-                    dt_start = tz_origin.localize(dt_start)
-            except Exception as e:
-                print(f"Timezone error origin: {e}")
-
-        if tz_dest_str:
-            try:
-                tz_dest = pytz.timezone(tz_dest_str)
-                if dt_end.tzinfo is None:
-                    dt_end = tz_dest.localize(dt_end)
-            except Exception as e:
-                print(f"Timezone error dest: {e}")
-
-        # Calculate Difference
-        diff = dt_end - dt_start
-        minutes = int(diff.total_seconds() / 60)
-        
-        return jsonify({'minutes': minutes})
+        times = dict(std=start_str, sta=end_str, origin_timezone=origin_row[0], dest_timezone=dest_row[0])
+        options = flight_tracks.duration_options(times, 'std', 'sta')
+        return jsonify({'minutes': options[0] if options else None})
 
     except Exception as e:
         return safe_jsonify_error(e)
@@ -4017,21 +3960,8 @@ def _run_ident_update(flight, f_num_clean, f_date, origin_tz_name, conn, uid, fl
     api_reg = best_match.get('registration')
 
     # Calculate Durations (UTC diff)
-    dur_sched = None
-    if api_std and api_sta:
-        try:
-             d1 = dateutil.parser.parse(api_std)
-             d2 = dateutil.parser.parse(api_sta)
-             dur_sched = int((d2 - d1).total_seconds() / 60)
-        except: pass
-
-    dur_actual = None
-    if api_atd and api_ata:
-        try:
-             d1 = dateutil.parser.parse(api_atd)
-             d2 = dateutil.parser.parse(api_ata)
-             dur_actual = int((d2 - d1).total_seconds() / 60)
-        except: pass
+    dur_sched = _utc_text_minutes(api_std, api_sta)
+    dur_actual = _utc_text_minutes(api_atd, api_ata)
 
     # Distance conversion: Miles -> KM
     api_dist = best_match.get('route_distance')
@@ -4089,6 +4019,7 @@ def _run_ident_update(flight, f_num_clean, f_date, origin_tz_name, conn, uid, fl
         sql = f"UPDATE flights SET {', '.join(update_fields)} WHERE id = ? AND user_id = ?"
         update_values.append(uid)
         conn.execute(sql, update_values)
+        _sync_flight_durations(conn, uid, flight_id)
     identity_update = sync_aeroapi_operating_identity(
         conn, uid, flight_id, flight[0], best_match
     )
@@ -4329,6 +4260,7 @@ def _run_schedule_update(flight, f_num_clean, f_date, conn, uid, flight_id, forc
         sql = f"UPDATE flights SET {', '.join(update_fields)} WHERE id = ? AND user_id = ?"
         update_values.append(uid)
         conn.execute(sql, update_values)
+        _sync_flight_durations(conn, uid, flight_id)
     identity_update = sync_aeroapi_operating_identity(
         conn, uid, flight_id, flight[0], sched
     )
@@ -4496,19 +4428,8 @@ def _aeroapi_remote_values(best_match):
         except Exception:
             return utc_str
 
-    dur_sched = None
-    if api_std and api_sta:
-        try:
-            dur_sched = int((dateutil.parser.parse(api_sta) - dateutil.parser.parse(api_std)).total_seconds() / 60)
-        except Exception:
-            pass
-
-    dur_actual = None
-    if api_atd and api_ata:
-        try:
-            dur_actual = int((dateutil.parser.parse(api_ata) - dateutil.parser.parse(api_atd)).total_seconds() / 60)
-        except Exception:
-            pass
+    dur_sched = _utc_text_minutes(api_std, api_sta)
+    dur_actual = _utc_text_minutes(api_atd, api_ata)
 
     api_dist = best_match.get('route_distance')
     if api_dist is not None:
@@ -4833,6 +4754,7 @@ def apply_flight_aeroapi(flight_id):
 
         update_values.extend([flight_id, uid])
         conn.execute(f"UPDATE flights SET {', '.join(update_fields)} WHERE id = ? AND user_id = ?", update_values)
+        _sync_flight_durations(conn, uid, flight_id)
         conn.commit()
         safely_schedule_flight_aeroapi_jobs(conn, uid, flight_id)
         return jsonify({'success': True, 'fields_updated': len(update_fields), 'fields': selected_fields})

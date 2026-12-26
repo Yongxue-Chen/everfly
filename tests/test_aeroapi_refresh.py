@@ -36,6 +36,9 @@ class FakeConn:
             self.updates.append((sql, list(args)))
         return self
 
+    def fetchone(self):
+        return None
+
     def commit(self):
         pass
 

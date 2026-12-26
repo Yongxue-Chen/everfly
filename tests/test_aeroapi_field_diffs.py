@@ -81,7 +81,8 @@ class AeroApiFieldDiffsTest(unittest.TestCase):
 
         self.assertEqual("2026-07-05 09:11:34", values["atd"])
         self.assertEqual("2026-07-05 09:46:05", values["ata"])
-        self.assertEqual(34, values["duration_actual"])
+        # Seconds are dropped from both times first, so the duration matches the HH:MM shown.
+        self.assertEqual(35, values["duration_actual"])
 
     def test_empty_flight_class_gets_economy_default_from_aeroapi_update(self):
         diffs = build_aeroapi_field_diffs(
