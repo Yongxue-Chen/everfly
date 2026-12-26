@@ -49,3 +49,23 @@ assert.equal(context.buildRecentTwelveMonths([{ month: '2099-01', count: 9 }])[1
 assert.equal(context.buildRecentTwelveMonths([])[0].month, '2025-11');
 assert.equal(context.buildContinuousYears({ flights_by_year: [{ year: 2024 }] }).length, 1);
 console.log('Journey scope checks passed: filtering, aggregates, cumulative totals, empty states, seats and month range.');
+
+const aircraft = [
+    ['Airbus','319','100','319-111'], ['Airbus','A320','200','A320-214'],
+    ['Airbus','321','200','321-251'], ['Airbus','330','300','330-343'],
+    ['Boeing','737','800','737-8AS'], ['Boeing','737','800','737-89P'],
+    ['Boeing','737','MAX 8','737-MAX 8-200'], ['Embraer','190','100','190-100']
+].map(([manufacturer,aircraft_base_model,aircraft_series,name],i)=>({
+    manufacturer, aircraft_base_model, aircraft_series, aircraft_model:manufacturer+' '+name, aircraft_model_id:i+1
+}));
+const families = context.aircraftRanking([...aircraft,{}],'family');
+assert.equal(families.length,4);
+assert.equal(families[0].name,'Airbus A320 Family');
+assert.equal(families[0].count,3);
+assert.equal(context.aircraftRanking(families[0].flights,'model').length,3);
+const boeing = context.aircraftRanking(families[1].flights,'model');
+assert.equal(boeing[0].name,'Boeing 737-800');
+assert.equal(boeing[0].count,2);
+assert.equal(boeing[1].name,'Boeing 737 MAX 8');
+assert.equal(context.aircraftRanking(boeing[0].flights,'variant').length,2);
+assert.equal(context.aircraftRanking(aircraft,'manufacturer')[0].count,4);

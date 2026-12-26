@@ -3748,3 +3748,26 @@ body:has(.track-viewer[open]) { overflow: hidden; }
     .journey-map-panel .journey-eyebrow { display: none; }
     .journey-map-panel .journey-section-heading h2 { font-size: 18px; }
 }
+
+/* Aircraft rankings and drill-down */
+.aircraft-all, .aircraft-switch button {
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: #155d9e;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.aircraft-all { width: 100%; margin-top: 6px; font-size: 14px; }
+.aircraft-all i { margin-left: 6px; font-size: 11px; }
+.aircraft-switch { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #eef3fa; margin-bottom: 14px; }
+.aircraft-switch button { flex: 1; border-radius: 9px; font-size: 14px; }
+.aircraft-switch button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 4px #17314f24; }
+.aircraft-ranking .stats-category-summary { margin: 12px 0; }
+.aircraft-ranking .btn, .aircraft-ranking .aviation-world-rank { width: 100%; min-height: 46px; margin-bottom: 7px; padding: 6px 12px; }
+.aircraft-ranking .aviation-world-rank strong, .aircraft-ranking .btn { white-space: normal; overflow-wrap: anywhere; }
+.aviation-world-rose .aviation-world-rank { min-height: 44px; }
+@media (max-width: 480px) {
+    .aircraft-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

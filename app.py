@@ -3857,7 +3857,7 @@ def get_detailed_flights():
                al.alliance as airline_alliance, al.country as airline_country, al.frequent_flyer_program as airline_ff_program,
                al.logo_url as airline_logo_url, al.logo_source_url as airline_logo_source_url,
                CONCAT(am.manufacturer, ' ', COALESCE(am.name, am.model)) as aircraft_model,
-               am.manufacturer,
+               am.manufacturer, am.model as aircraft_base_model, am.series as aircraft_series,
                am.tags_generation as model_tag_generation,
                am.tags_winglets as model_tag_winglets,
                am.tags_config as model_tag_config

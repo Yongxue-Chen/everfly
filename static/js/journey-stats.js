@@ -1,3 +1,47 @@
+// Journey uses product families, not operational aircraft type designators.
+// Prefer the structured catalog fields. Never infer a family from a partial number.
+function aircraftLabels(flight) {
+    if (!flight.aircraft_model_id) return null;
+    const maker = String(flight.manufacturer || '').trim();
+    const model = String(flight.aircraft_base_model || '').trim().toUpperCase();
+    const series = String(flight.aircraft_series || '').trim().toUpperCase();
+    const variant = String(flight.aircraft_model || '').trim()
+        .replace(/^Airbus (\d{3})(?=-|$)/i,'Airbus A$1')
+        .replace(/^Embraer (\d{3})(?=-|$)/i,'Embraer E$1');
+    if (!maker || (!model && !variant)) return null;
+    const brand = maker.toLowerCase();
+    const number = model.replace(/^(?:AIRBUS|BOEING|EMBRAER)\s+/, '');
+    let family = model, type = model;
+    if (brand === 'airbus' && /^A?\d{3}$/.test(number)) {
+        const code = 'A' + number.slice(-3);
+        const narrow = /^A31[89]$|^A32[01]$/.test(code);
+        family = narrow ? 'A320 Family' : code;
+        type = narrow || !series ? code : code + '-' + series;
+    } else if (brand === 'boeing' && /^B?7\d7$/.test(number)) {
+        family = number.slice(-3);
+        type = family + (series ? (series.startsWith('MAX') ? ' ' : '-') + series : '');
+    } else if (brand === 'embraer' && /^E?(170|175|190|195)$/.test(number)) {
+        family = 'E-Jets';
+        type = 'E' + number.slice(-3);
+    }
+    const label = value => value ? maker + ' ' + value : variant;
+    return { manufacturer: maker, family: label(family), model: label(type), variant: variant || label(type) };
+}
+
+function aircraftRanking(flights, level) {
+    const groups = new Map();
+    for (const flight of flights) {
+        const labels = aircraftLabels(flight);
+        if (!labels) continue;
+        const name = labels[level];
+        const key = JSON.stringify([labels.manufacturer, name]).toLowerCase();
+        if (!groups.has(key)) groups.set(key, {name, flights: []});
+        groups.get(key).flights.push(flight);
+    }
+    return Array.from(groups.values(), group => ({...group, count: group.flights.length}))
+        .sort((a,b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 // Pure aggregation over the selected flights. Never mutate the source cache.
 function selectJourneyFlights(flights, year, status, isCompleted) {
     return flights.filter(f => (year === 'all' || String(f.date || '').startsWith(year)) &&
@@ -33,6 +77,7 @@ function journeyMissingFields(flight, isCompleted) {
 function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
     const stats = { totals: { flights: flights.length }, top: {}, breakdowns: { alliance: Object.create(null), manufacturer: Object.create(null) },
         records: {}, distributions: {}, quality: {} };
+    stats.aircraftFamilies = aircraftRanking(flights, 'family');
     const cityMap = new Map(cities.map(c => [String(c.id), c]));
     const rankings = {};
     const add = (kind, id, name, extra) => {

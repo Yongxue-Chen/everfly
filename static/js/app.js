@@ -4279,11 +4279,84 @@ window.handleAllianceClick = (allianceName) => {
     showStatsModal(allianceName, filtered);
 };
 
-window.handleManufacturerClick = (manufacturerName) => {
-    if (!State.cache.stats || !State.cache.stats.top) return;
-    const filtered = State.cache.stats.top.aircraft.filter(a => a.extra === manufacturerName);
-    showStatsModal(manufacturerName + ' Models', filtered);
-};
+function showAircraftRanking(flights, initialFamily = null) {
+    const levels = {family: 'Family', model: 'Model', variant: 'Variant', manufacturer: 'Manufacturer'};
+    const nextLevel = {manufacturer: 'family', family: 'model', model: 'variant'};
+    openModal('Aircraft rankings', () => {
+        const content = document.createElement('div');
+        content.className = 'aircraft-ranking';
+        const tabs = document.createElement('div');
+        tabs.className = 'aircraft-switch';
+        tabs.setAttribute('role', 'group');
+        tabs.setAttribute('aria-label', 'Group flights by');
+        const list = document.createElement('div');
+        content.append(tabs, list);
+        const path = [];
+        let root = 'family';
+        function viewFlights(group) {
+            closeModal();
+            openFlightListModal(group.name, group.flights);
+        }
+        function draw() {
+            const parent = path.at(-1);
+            const level = parent ? nextLevel[parent.level] : root;
+            const rows = aircraftRanking(parent ? parent.flights : flights, level);
+            const total = rows.reduce((sum, row) => sum + row.count, 0);
+            for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.level === level));
+            list.replaceChildren();
+            if (parent) {
+                const back = document.createElement('button');
+                back.className = 'btn btn-secondary';
+                back.type = 'button';
+                back.textContent = '← ' + parent.name;
+                back.setAttribute('aria-label', 'Back from ' + parent.name);
+                back.onclick = () => { path.pop(); draw(); };
+                list.append(back);
+            }
+            const summary = document.createElement('p');
+            summary.className = 'stats-category-summary';
+            summary.tabIndex = -1;
+            summary.textContent = `${levels[level]} · ${total} ${total === 1 ? 'flight' : 'flights'}`;
+            if (!parent && flights.length > total) summary.textContent += ` · ${flights.length - total} without aircraft data`;
+            list.append(summary);
+            rows.forEach((row, index) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'aviation-world-rank';
+                button.innerHTML = `<span>${index+1}</span><strong>${escapeHtml(row.name)}</strong><em>${row.count}</em>`;
+                button.onclick = () => {
+                    if (!nextLevel[level]) return viewFlights(row);
+                    path.push({...row, level});
+                    draw();
+                };
+                list.append(button);
+            });
+            if (parent) {
+                const all = document.createElement('button');
+                all.type = 'button';
+                all.className = 'btn btn-primary';
+                all.textContent = 'View flights (' + total + ')';
+                all.onclick = () => viewFlights(parent);
+                list.append(all);
+            }
+            if (content.isConnected) {
+                content.closest('.modal-body').scrollTop = 0;
+                summary.focus({preventScroll:true});
+            }
+        }
+        for (const [level, label] of Object.entries(levels)) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.dataset.level = level;
+            tab.textContent = label;
+            tab.onclick = () => { root = level; path.length = 0; draw(); };
+            tabs.append(tab);
+        }
+        if (initialFamily) path.push({...initialFamily,level:'family'});
+        draw();
+        return content;
+    });
+}
 
 const renderStatsDashboard = (stats, container) => {
     if (!container) return;
@@ -4372,33 +4445,24 @@ const renderStatsDashboard = (stats, container) => {
     // --- Card 3: Aircraft ---
     const acCard = document.createElement('article');
     acCard.className = 'aviation-world-card aviation-world-rose';
-    acCard.onclick = () => showStatsModal('Top Aircraft', stats.top.aircraft);
-
-    const mfrs = Object.entries(stats.breakdowns.manufacturer || {})
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 5)
-        .map(([name, count]) => ({ name, count }));
-
-    let acRanksHtml = '';
-    if (!mfrs.length) {
-        acRanksHtml = '<div class="aviation-world-empty">No aircraft data yet</div>';
-    } else {
-        acRanksHtml = mfrs.map((row, index) => `
-            <button class="aviation-world-rank" data-name="${escapeHtml(row.name)}" onclick="event.stopPropagation(); handleManufacturerClick(this.getAttribute('data-name'))">
-                <span>${index + 1}</span>
-                <strong title="${escapeHtml(row.name)}">${escapeHtml(row.name)}</strong>
-                <em>${formatCompactNumber(row.count)}</em>
-            </button>
-        `).join('');
-    }
-
+    const families = stats.aircraftFamilies || [];
+    const flights = State.journeyFlights || [];
     acCard.innerHTML = `
         <div class="aviation-world-topline">
             <span class="aviation-world-icon"><i class="fa-solid fa-plane-up"></i></span>
-            <div><span>Aircraft</span><strong>${formatCompactNumber(stats.totals.aircraft)}</strong><small>models</small></div>
+            <div><span>Aircraft</span><strong>${formatCompactNumber(families.length)}</strong><small>${families.length === 1 ? 'family' : 'families'}</small></div>
         </div>
-        <div class="aviation-world-ranks">${acRanksHtml}</div>
-    `;
+        <div class="aviation-world-ranks">
+            ${families.slice(0,5).map((row,index) => `
+                <button type="button" class="aviation-world-rank" data-family="${index}">
+                    <span>${index+1}</span><strong>${escapeHtml(row.name)}</strong><em>${row.count}</em>
+                </button>`).join('') || '<div class="aviation-world-empty">No aircraft data yet</div>'}
+        </div>
+        <button type="button" class="aircraft-all">All rankings <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>`;
+    acCard.onclick = event => {
+        const index = event.target.closest('[data-family]')?.dataset.family;
+        showAircraftRanking(flights, families[index]);
+    };
     container.appendChild(acCard);
 };
 

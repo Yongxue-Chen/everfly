@@ -172,6 +172,34 @@ const fixture = [
         assert.equal(await page.locator('#journey-trends [data-journey-profile-card]').count(),0);
         assert.equal(await page.locator('#journey-profile-insights [data-journey-profile-card]').count(),0);
         assert.equal(await page.locator('#journey-profile-insights .preference-donut-box').count(),1);
+        await page.evaluate(()=>{
+            State.cache.flights.forEach((f,i)=>Object.assign(f,{
+                manufacturer:'Airbus',aircraft_model_id:i+1,aircraft_base_model:i?'321':'319',
+                aircraft_model:i?'Airbus 321-251':'Airbus 319-111'
+            }));
+            updateJourneyScope();
+        });
+        const family = page.locator('.aviation-world-rose [data-family]');
+        assert.equal(await family.locator('strong').innerText(),'Airbus A320 Family');
+        assert.equal(await family.locator('em').innerText(),'2');
+        await family.click();
+        const ranked = page.locator('.aircraft-ranking .aviation-world-rank');
+        assert.deepEqual(await ranked.locator('strong').allTextContents(),['Airbus A319','Airbus A321']);
+        await ranked.first().click();
+        assert.equal(await ranked.locator('strong').innerText(),'Airbus A319-111');
+        await page.click('.aircraft-ranking .btn-secondary');
+        await page.click('.aircraft-switch [data-level="manufacturer"]');
+        assert.equal(await ranked.locator('em').innerText(),'2');
+        await page.keyboard.press('Escape');
+        await page.selectOption('#year-filter','2024');
+        assert.equal(await family.locator('em').innerText(),'1');
+        await page.click('.aircraft-all');
+        await page.click('.aircraft-switch [data-level="variant"]');
+        await ranked.click();
+        assert.equal(await page.locator('.flight-list-row strong').first().innerText(),'TEST1');
+        await page.keyboard.press('Escape');
+        await page.selectOption('#year-filter','all');
+        await page.evaluate(()=>loadProfile());
         assert.ok(await page.evaluate(()=>Boolean(document.querySelector('.journey-summary-panel').compareDocumentPosition(document.querySelector('.journey-trends-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)));
         for (const width of [1440,1024,768,576,390,320]) {
             await page.setViewportSize({width,height:844});
