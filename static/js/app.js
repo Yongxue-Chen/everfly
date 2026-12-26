@@ -3018,7 +3018,10 @@ function nativeCityLabel(name) {
 }
 
 function nativeAirportName(name) {
-    return String(name || '').trim().replace(NATIVE_NAME, '$2');
+    const text = String(name || '').trim();
+    if (!text || NATIVE_NAME.test(text)) return text.replace(NATIVE_NAME, '$2');
+    // Many airports are stored under their city name alone; make clear this is the airport.
+    return /\bairport\b/i.test(text) ? text : `${text} Airport`;
 }
 
 function flightCardDay(value) {
@@ -3198,12 +3201,12 @@ function renderFlights() {
             const shift = dayShift(day.iso, actual || scheduled);
             const time = escapeHtml(formatFlightTime(actual || scheduled));
             const airport = nativeAirportName(name);
-            const place = nativeCityLabel(city) || airport || code || '-';
+            const place = nativeCityLabel(city || name) || code || '-';
             return `
             <div class="flight-route-point">
                 <b>${time}${shift ? `<sup aria-label="${Math.abs(shift)} day ${shift > 0 ? 'later' : 'earlier'}">${shift > 0 ? '+' : '−'}${Math.abs(shift)}</sup>` : ''}</b>
                 <strong>${escapeHtml(place)}</strong>
-                <span class="flight-route-name">${airport && airport !== place ? `${escapeHtml(airport)} · ` : ''}<span class="flight-route-terminal">${escapeHtml([formatTerminal(terminal), code].filter(Boolean).join(' · '))}</span></span>
+                <span class="flight-route-name">${airport ? `${escapeHtml(airport)} · ` : ''}<span class="flight-route-terminal">${escapeHtml([formatTerminal(terminal), code].filter(Boolean).join(' · '))}</span></span>
             </div>`;
         };
         const cardDuration = f.duration_actual || f.duration_scheduled;

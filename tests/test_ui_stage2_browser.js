@@ -299,11 +299,11 @@ const fixture = [
         assert.equal(await page.locator('.flight-month-row').count(),0,'Month headings only make sense in date order');
         await page.selectOption('#flight-sort-select','date:desc');
         assert.deepEqual(await page.evaluate(()=>[
-            nativeCityLabel('Taiyuan (太原)'), nativeCityLabel('Milan'), nativeAirportName('Taiyuan Wusu Airport (太原武宿)'), nativeAirportName('Paris (Orly)'),
+            nativeCityLabel('Taiyuan (太原)'), nativeCityLabel('Milan'), nativeAirportName('Taiyuan Wusu Airport (太原武宿)'), nativeAirportName('Manchester'), nativeAirportName('Dubai International Airport'), nativeAirportName(null),
             dayShift('2026-12-31','2027-01-01 12:29'), dayShift('2026-12-20','2026-12-20 23:59'), dayShift('2026-12-20',null),
             formatFlightDuration(545), formatFlightDuration(60), formatFlightDuration(45),
             flightCardDay('2026-12-20 20:15').weekday, flightCardDay('').day
-        ]),['Taiyuan 太原','Milan','太原武宿','Paris (Orly)',1,0,0,'9h 5m','1h','45m','Sun','—']);
+        ]),['Taiyuan 太原','Milan','太原武宿','Manchester Airport','Dubai International Airport','',1,0,0,'9h 5m','1h','45m','Sun','—']);
         for (const width of [1440,320]) {
             await page.setViewportSize({width,height:844});
             await page.click('[data-flight-page="upcoming"]');
