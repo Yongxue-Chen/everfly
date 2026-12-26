@@ -292,8 +292,18 @@ const fixture = [
         assert.equal(await page.inputValue('#year-filter'),'2099');
         assert.equal(await page.inputValue('#journey-year-metric'),'distance');
         await page.evaluate(()=>navigateTo('flights'));
-        await page.waitForFunction(()=>document.querySelectorAll('#flights-table tbody tr').length===2 && document.querySelector('#flight-results-status').textContent==='2 flights');
+        await page.waitForFunction(()=>document.querySelectorAll('#flights-table tbody .flight-row').length===2 && document.querySelector('#flight-results-status').textContent==='2 flights');
         assert.equal(await page.locator('#flight-results-status').textContent(),'2 flights');
+        assert.deepEqual(await page.locator('.flight-month-row th > span').allTextContents(),['January 2099','January 2024']);
+        await page.selectOption('#flight-sort-select','flight_number:asc');
+        assert.equal(await page.locator('.flight-month-row').count(),0,'Month headings only make sense in date order');
+        await page.selectOption('#flight-sort-select','date:desc');
+        assert.deepEqual(await page.evaluate(()=>[
+            nativeCityLabel('Taiyuan (太原)'), nativeCityLabel('Milan'), nativeAirportName('Taiyuan Wusu Airport (太原武宿)'), nativeAirportName('Paris (Orly)'),
+            dayShift('2026-12-31','2027-01-01 12:29'), dayShift('2026-12-20','2026-12-20 23:59'), dayShift('2026-12-20',null),
+            formatFlightDuration(545), formatFlightDuration(60), formatFlightDuration(45),
+            flightCardDay('2026-12-20 20:15').weekday, flightCardDay('').day
+        ]),['Taiyuan 太原','Milan','太原武宿','Paris (Orly)',1,0,0,'9h 5m','1h','45m','Sun','—']);
         for (const width of [1440,320]) {
             await page.setViewportSize({width,height:844});
             await page.click('[data-flight-page="upcoming"]');
@@ -310,15 +320,15 @@ const fixture = [
             await page.goForward();
             await page.waitForSelector('[data-flight-page="completed"][aria-current="page"]');
             await page.click('[data-flight-page="all"]');
-            assert.equal(await page.locator('#flights-table tbody tr').count(),2);
+            assert.equal(await page.locator('#flights-table tbody .flight-row').count(),2);
             assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         }
         await page.locator('#flight-search').fill('BBB');
-        assert.equal(await page.locator('#flights-table tbody tr').count(),1);
-        assert.ok((await page.locator('#flights-table tbody tr').textContent()).includes('TEST1'));
+        assert.equal(await page.locator('#flights-table tbody .flight-row').count(),1);
+        assert.ok((await page.locator('#flights-table tbody .flight-row').textContent()).includes('TEST1'));
         assert.equal(await page.locator('#flight-results-status').textContent(),'1 of 2 flights');
         await page.locator('#flight-filter-reset').click();
-        assert.equal(await page.locator('#flights-table tbody tr').count(),2);
+        assert.equal(await page.locator('#flights-table tbody .flight-row').count(),2);
         await page.locator('.mobile-nav-primary').focus();
         await page.evaluate(()=>openEntityPanel('flights',1));
         await page.waitForFunction(()=>State.entityPanelCurrent?.type==='flights');
@@ -350,7 +360,7 @@ const fixture = [
         assert.equal(await page.locator('#entity-panel').isHidden(),true);
         assert.ok(await page.evaluate(()=>document.activeElement?.classList.contains('mobile-nav-primary')));
         await page.selectOption('#flight-sort-select','date:asc');
-        assert.ok((await page.locator('#flights-table tbody tr').first().textContent()).includes('TEST1'));
+        assert.ok((await page.locator('#flights-table tbody .flight-row').first().textContent()).includes('TEST1'));
         await page.locator('.mobile-nav-primary').click();
         const dialog = page.locator('[role="dialog"]:not(#entity-panel)');
         assert.equal(await dialog.getAttribute('aria-modal'),'true');
@@ -374,10 +384,10 @@ const fixture = [
         assert.equal(await page.locator('#flights-table tbody .flight-health-warning').count(),1);
         await page.locator('#flight-health-filter').click();
         assert.equal(await page.locator('#flight-health-filter').getAttribute('aria-pressed'),'true');
-        assert.equal(await page.locator('#flights-table tbody tr').count(),1);
-        assert.ok((await page.locator('#flights-table tbody tr').textContent()).includes('TEST1'));
+        assert.equal(await page.locator('#flights-table tbody .flight-row').count(),1);
+        assert.ok((await page.locator('#flights-table tbody .flight-row').textContent()).includes('TEST1'));
         await page.locator('#flight-health-filter').click();
-        assert.equal(await page.locator('#flights-table tbody tr').count(),2);
+        assert.equal(await page.locator('#flights-table tbody .flight-row').count(),2);
         libraryFixture = true;
         await page.evaluate(()=>navigateTo('datasets'));
         await page.waitForFunction(()=>document.querySelectorAll('.library-overview-card').length===4);

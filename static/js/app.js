@@ -840,6 +840,7 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
             ${aircraftInfo ? `<div><span>Aircraft</span>${escapeHtml(aircraftInfo)}</div>` : ''}
         </div>` : ''}
         ${flightAutoUpdateMarkup(entity.aeroapi_jobs)}
+        <button type="button" class="btn btn-secondary flight-panel-update" onclick="updateFlightFromAeroAPI(${Number(entity.id)}, this)"><i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i><span>Update from AeroAPI</span></button>
         ${trackHtml}
         ${notesHtml}
         ${(entity.reason || codeshareAliases.length) ? `
@@ -3009,6 +3010,47 @@ function resetFlightFilters() {
     if (!phoneLayout.matches) search?.focus();
 }
 
+// Names such as "City (native name)" show both parts; airports show only the native part.
+const NATIVE_NAME = /^(.*?)\s*\(([^()]*\p{Script=Han}[^()]*)\)\s*$/u;
+
+function nativeCityLabel(name) {
+    return String(name || '').trim().replace(NATIVE_NAME, '$1 $2');
+}
+
+function nativeAirportName(name) {
+    return String(name || '').trim().replace(NATIVE_NAME, '$2');
+}
+
+function flightCardDay(value) {
+    const iso = value.split(/[ T]/)[0];
+    const date = new Date(`${iso}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || Number.isNaN(date.getTime())) {
+        return { iso: '', month: 'Date missing', monthShort: '', day: '—', weekday: '' };
+    }
+    const part = options => date.toLocaleDateString('en-US', { ...options, timeZone: 'UTC' });
+    return { iso, month: part({ month: 'long', year: 'numeric' }), monthShort: part({ month: 'short' }),
+        day: date.getUTCDate(), weekday: part({ weekday: 'short' }) };
+}
+
+// Calendar days between the date on the card and the local date of a time.
+function dayShift(iso, value) {
+    const other = String(value || '').match(/^\d{4}-\d{2}-\d{2}/);
+    return iso && other ? Math.round((Date.parse(other[0]) - Date.parse(iso)) / 86400000) : 0;
+}
+
+function formatFlightDuration(minutes) {
+    const hours = Math.floor(minutes / 60), rest = Math.round(minutes % 60);
+    return [hours && `${hours}h`, (rest || !hours) && `${rest}m`].filter(Boolean).join(' ');
+}
+
+function flightCardStatus(flight, now) {
+    if (!flight.completed) return { kind: 'upcoming', text: departureReminder(flight, now) };
+    const punctuality = flightPunctuality(flight);
+    if (!punctuality) return { kind: 'none', text: '' };
+    return punctuality === 'onTime' ? { kind: 'onTime', text: 'On time' }
+        : { kind: 'delayed', text: `${Math.round(flightDelayMinutes(flight.ata, flight.sta))} min late` };
+}
+
 function renderFlights() {
     const error = State.flightError;
     const now = new Date();
@@ -3023,6 +3065,7 @@ function renderFlights() {
         if (State.flightPage === 'completed' && !completed) continue;
         normalized.healthGaps = journeyMissingFields(normalized, () => completed);
         normalized.departureTime = Date.parse(flight.std || date);
+        normalized.completed = completed;
         data.push(normalized);
     }
     const total = data.length;
@@ -3033,7 +3076,7 @@ function renderFlights() {
     const query = State.flightQuery;
     if (query) {
         const searchableFields = [
-            'date', 'flight_number', 'origin_name', 'origin_code', 'dest_name', 'dest_code',
+            'date', 'flight_number', 'origin_city_name', 'dest_city_name', 'origin_name', 'origin_code', 'dest_name', 'dest_code',
             'airline_name', 'aircraft_model', 'registration', 'seat_number', 'seat_type',
             'flight_class', 'note', 'tag_generation', 'tag_winglets', 'tag_config'
         ];
@@ -3112,6 +3155,13 @@ function renderFlights() {
         }
     }
     const safe = (value) => escapeHtml(value || '-');
+    const groupByMonth = key === 'date' || key === 'std';
+    const monthCounts = new Map();
+    if (groupByMonth) for (const f of data) {
+        const { month } = flightCardDay(String(f.std || f.date || ''));
+        monthCounts.set(month, (monthCounts.get(month) || 0) + 1);
+    }
+    let currentMonth = null;
 
     data.forEach(f => {
         const tr = document.createElement('tr');
@@ -3125,8 +3175,6 @@ function renderFlights() {
             ? `<a class="registration-link" href="https://www.flightera.net/en/planes/${encodeURIComponent(f.registration)}" target="_blank" rel="noopener" title="Open registration on Flightera" aria-label="Open registration ${registration} on Flightera" onclick="event.stopPropagation()">${registration}<i class="fa-solid fa-arrow-up-right-from-square"></i></a>`
             : '-';
         const tags = [f.tag_generation, f.tag_winglets, f.tag_config].filter(Boolean);
-        const originTerminal = f.origin_terminal ? `Terminal ${escapeHtml(f.origin_terminal)}` : '';
-        const destTerminal = f.dest_terminal ? `Terminal ${escapeHtml(f.dest_terminal)}` : '';
         const airlineLogo = airlineLogoMarkup(f.airline_logo_url, f.airline_logo_source_url, f.airline_iata_code || f.airline_icao_code || f.airline_name);
         const airlineLogoLink = f.airline_id
             ? `<button class="airline-logo-link" title="Open Airline details" aria-label="Open Airline details: ${escapeHtml(f.airline_name || '-')}" onclick="event.stopPropagation(); openEntityPanel('airlines', ${Number(f.airline_id)})">${airlineLogo}</button>`
@@ -3142,25 +3190,45 @@ function renderFlights() {
 
         tr.className = `flight-row${healthGaps.length ? ' flight-row-needs-attention' : ''}`;
         tr.title = healthGaps.length ? `Open flight details · Missing: ${healthLabel}` : 'Open flight details';
-        const passInfo = [f.airline_name, f.aircraft_model, f.seat_number && 'Seat ' + f.seat_number].filter(Boolean).join(' · ');
-        const routePoint = (code, name, terminal, scheduled, actual) => `
+        const passInfo = [f.aircraft_model, f.seat_number && 'Seat ' + f.seat_number,
+            codeshareNumbers.length && 'Codeshare ' + codeshareNumbers.join(', ')].filter(Boolean).join(' · ');
+        const day = flightCardDay(String(f.std || f.date || ''));
+        const status = flightCardStatus(f, now);
+        const routePoint = (city, name, code, terminal, scheduled, actual) => {
+            const shift = dayShift(day.iso, actual || scheduled);
+            const time = escapeHtml(formatFlightTime(actual || scheduled));
+            const airport = nativeAirportName(name);
+            const place = nativeCityLabel(city) || airport || code || '-';
+            return `
             <div class="flight-route-point">
-                <strong>${safe(code)}</strong>
-                <span class="flight-route-name">${escapeHtml(name || '')}</span>
-                <span class="flight-route-terminal">${terminal}</span>
-                <b>${escapeHtml(formatFlightTime(actual || scheduled))} <small>${actual ? 'Actual' : 'Sched'}</small></b>
+                <b>${time}${shift ? `<sup aria-label="${Math.abs(shift)} day ${shift > 0 ? 'later' : 'earlier'}">${shift > 0 ? '+' : '−'}${Math.abs(shift)}</sup>` : ''}</b>
+                <strong>${escapeHtml(place)}</strong>
+                <span class="flight-route-name">${airport && airport !== place ? `${escapeHtml(airport)} · ` : ''}<span class="flight-route-terminal">${escapeHtml([formatTerminal(terminal), code].filter(Boolean).join(' · '))}</span></span>
             </div>`;
+        };
+        const cardDuration = f.duration_actual || f.duration_scheduled;
+        if (groupByMonth && day.month !== currentMonth) {
+            currentMonth = day.month;
+            const count = monthCounts.get(day.month);
+            const heading = document.createElement('tr');
+            heading.className = 'flight-month-row';
+            heading.innerHTML = `<th colspan="9" scope="rowgroup"><span>${escapeHtml(day.month)}</span> <small>${count} ${count === 1 ? 'flight' : 'flights'}</small></th>`;
+            tbody.appendChild(heading);
+        }
+        if (!f.completed) tr.className += ' flight-row-upcoming';
         tr.innerHTML = `
             <td class="flight-cell flight-summary" data-label="Date / Flight">
-                <div class="flight-summary-date">${displayDate}${healthWarning}</div>
+                <div class="flight-card-day"><span>${day.monthShort}</span><b>${day.day}</b><span>${day.weekday}</span></div>
+                <div class="flight-summary-date"><span class="flight-date-text">${displayDate}</span>${healthWarning}</div>
+                <div class="flight-card-head"><span>${escapeHtml([nativeCityLabel(f.airline_name), f.flight_number].filter(Boolean).join(' · '))}</span>${status.text ? `<span class="flight-card-status is-${status.kind}">${escapeHtml(status.text)}</span>` : ''}</div>
                 <div class="flight-route-strip">
-                    ${routePoint(f.origin_code, f.origin_name, originTerminal, f.std, f.atd)}
-                    <i class="fa-solid fa-plane" aria-hidden="true"></i>
-                    ${routePoint(f.dest_code, f.dest_name, destTerminal, f.sta, f.ata)}
+                    ${routePoint(f.origin_city_name, f.origin_name, f.origin_code, f.origin_terminal, f.std, f.atd)}
+                    <div class="flight-card-duration">${cardDuration ? escapeHtml(formatFlightDuration(cardDuration)) : ''}</div>
+                    ${routePoint(f.dest_city_name, f.dest_name, f.dest_code, f.dest_terminal, f.sta, f.ata)}
                 </div>
                 <div class="flight-summary-main flight-summary-actions"><div><div class="flight-summary-number">${safe(f.flight_number)}</div>${codeshareNumbers.length ? `<div class="flight-codeshare-inline">Codeshare · ${codeshareNumbers.map(escapeHtml).join(' · ')}</div>` : ''}</div><div class="flight-summary-button-group"><button class="btn btn-sm flight-update-summary action-api" data-action-label="Update" aria-label="Update flight from AeroAPI" title="Update from AeroAPI"><i class="fa-solid fa-cloud-arrow-down"></i><span>API</span></button></div></div>
                 <div class="flight-pass-info">${escapeHtml(passInfo)}</div>
-                <button type="button" class="flight-row-hint"><span>View flight details</span><i class="fa-solid fa-chevron-right"></i></button>
+                <button type="button" class="flight-row-hint"><span>View flight details</span><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
             </td>
             <td class="flight-cell flight-times" data-label="Times">
                 <div class="flight-times-grid">
@@ -3425,6 +3493,8 @@ function openAeroApiDiffModal(id, preview) {
         }
         showToast(`Updated ${res.fields_updated || 0} fields.`);
         loadFlights();
+        const open = State.entityPanelCurrent;
+        if (open?.type === 'flights' && Number(open.entity.id) === Number(id)) openEntityPanel('flights', id, false);
         return true;
     });
 }

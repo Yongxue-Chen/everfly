@@ -3910,8 +3910,8 @@ def get_detailed_flights():
     uid = g.user['id']
     cursor = conn.execute('''
         SELECT f.*,
-               oa.iata_code as origin_code, oa.name as origin_name, oa.lat as origin_lat, oa.lon as origin_lon, oa.city_id as origin_city_id, oa.timezone as origin_timezone,
-               da.iata_code as dest_code, da.name as dest_name, da.lat as dest_lat, da.lon as dest_lon, da.city_id as dest_city_id, da.timezone as dest_timezone,
+               oa.iata_code as origin_code, oa.name as origin_name, oa.lat as origin_lat, oa.lon as origin_lon, oa.city_id as origin_city_id, oa.timezone as origin_timezone, oc.name as origin_city_name,
+               da.iata_code as dest_code, da.name as dest_name, da.lat as dest_lat, da.lon as dest_lon, da.city_id as dest_city_id, da.timezone as dest_timezone, dc.name as dest_city_name,
                al.name as airline_name, al.iata_code as airline_iata_code, al.icao_code as airline_icao_code,
                al.alliance as airline_alliance, al.country as airline_country, al.frequent_flyer_program as airline_ff_program,
                al.logo_url as airline_logo_url, al.logo_source_url as airline_logo_source_url,
@@ -3923,11 +3923,13 @@ def get_detailed_flights():
         FROM flights f
         LEFT JOIN airports oa ON f.origin_airport_id = oa.id AND oa.user_id = ?
         LEFT JOIN airports da ON f.dest_airport_id = da.id AND da.user_id = ?
+        LEFT JOIN cities oc ON oa.city_id = oc.id AND oc.user_id = ?
+        LEFT JOIN cities dc ON da.city_id = dc.id AND dc.user_id = ?
         LEFT JOIN airlines al ON f.airline_id = al.id AND al.user_id = ?
         LEFT JOIN aircraft_models am ON f.aircraft_model_id = am.id AND am.user_id = ?
         WHERE f.user_id = ?
         ORDER BY f.date DESC
-    ''', (uid, uid, uid, uid, uid))
+    ''', (uid, uid, uid, uid, uid, uid, uid))
 
     aliases_by_flight = {}
     for alias in _flight_aliases_for_user(conn, uid):
