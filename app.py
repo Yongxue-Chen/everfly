@@ -2447,22 +2447,62 @@ def schedule_flight_aeroapi_jobs(conn, uid, flight_id):
 
     specs = build_aeroapi_job_specs(flight)
     for spec in specs:
-        conn.execute("""
-            INSERT INTO flight_aeroapi_jobs
-                (user_id, flight_id, job_type, run_at_utc, status, attempt_count, last_error, last_result_summary)
-            VALUES (?, ?, ?, ?, 'pending', 0, NULL, NULL)
-            ON DUPLICATE KEY UPDATE
-                run_at_utc = VALUES(run_at_utc),
-                status = IF(status IN ('done', 'running'), status, 'pending'),
-                last_error = NULL,
-                updated_at = CURRENT_TIMESTAMP
-        """, (
-            spec['user_id'],
-            spec['flight_id'],
-            spec['job_type'],
-            _mysql_datetime(spec['run_at_utc']),
-        ))
+        _upsert_aeroapi_job(conn, spec)
     return len(specs)
+
+
+def _upsert_aeroapi_job(conn, spec):
+    # Schedule changes must never reset backoff, reopen a finished job or
+    # silently clear an error that requires manual intervention.
+    conn.execute("""
+        INSERT INTO flight_aeroapi_jobs (user_id, flight_id, job_type, run_at_utc)
+        VALUES (?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+            run_at_utc = IF(status = 'pending', VALUES(run_at_utc), run_at_utc)
+    """, (spec['user_id'], spec['flight_id'], spec['job_type'], _mysql_datetime(spec['run_at_utc'])))
+
+
+def reconcile_aeroapi_jobs(conn, now_utc):
+    """Repair missing or stale schedules without contacting AeroAPI."""
+    # Include long overnight flights whose departure date has already passed.
+    cutoff = (now_utc.date() - timedelta(days=2)).isoformat()
+    rows = conn.execute("""
+        SELECT f.id, f.user_id, f.date, f.sta, f.arr_time_scheduled, a.timezone,
+               pre.status, pre.run_at_utc, post.status, post.run_at_utc, f.atd, f.dep_time_actual
+        FROM flights f
+        LEFT JOIN airports a ON a.id = f.dest_airport_id AND a.user_id = f.user_id
+        LEFT JOIN flight_aeroapi_jobs pre ON pre.flight_id = f.id AND pre.user_id = f.user_id
+            AND pre.job_type = 'preflight_fill'
+        LEFT JOIN flight_aeroapi_jobs post ON post.flight_id = f.id AND post.user_id = f.user_id
+            AND post.job_type = 'post_arrival_fill'
+        WHERE f.date >= ? AND COALESCE(NULLIF(f.ata, ''), f.arr_time_actual, '') = ''
+    """, (cutoff,)).fetchall()
+    changed = 0
+    for fid, uid, date, sta, legacy_sta, tz, pre, pre_at, post, post_at, atd, legacy_atd in rows:
+        try:
+            specs = build_aeroapi_job_specs(dict(id=fid, user_id=uid, date=date, sta=sta,
+                                                arr_time_scheduled=legacy_sta, dest_timezone=tz))
+        except (ValueError, TypeError, OverflowError):
+            app.logger.warning("Invalid schedule for flight %s", fid)
+            continue
+        for spec in specs:
+            if spec['job_type'] == 'preflight_fill':
+                if atd or legacy_atd or date < now_utc.date().isoformat():
+                    continue
+                if len(specs) > 1 and specs[1]['run_at_utc'] <= now_utc:
+                    continue
+                status, current = pre, pre_at
+            else:
+                # Do not start paid lookups for historical imports.
+                if not pre and spec['run_at_utc'] < now_utc:
+                    continue
+                status, current = post, post_at
+            if status not in (None, 'pending') or str(current) == _mysql_datetime(spec['run_at_utc']):
+                continue
+            _upsert_aeroapi_job(conn, spec)
+            changed += 1
+    return changed
+
 
 def safely_schedule_flight_aeroapi_jobs(conn, uid, flight_id):
     try:
@@ -2486,6 +2526,8 @@ def _safely_auto_update_new_flight(flight_id):
     try:
         update_single_flight_from_aeroapi(flight_id, force=False)
         database.get_db().commit()
+        # Initial scheduling often ran before the first STA was known.
+        safely_schedule_flight_aeroapi_jobs(database.get_db(), g.user['id'], flight_id)
     except Exception as e:
         print(f"auto aeroapi update error for new flight {flight_id}: {e}")
         try:
@@ -3574,6 +3616,14 @@ def get_flight_entity(id):
     ''', (uid, uid, uid, uid, id, uid), one=True)
     if entity:
         entity.pop('track_data', None)
+        jobs = query_db("""
+            SELECT job_type, status, run_at_utc FROM flight_aeroapi_jobs
+            WHERE user_id = ? AND flight_id = ? AND status <> 'done'
+            ORDER BY run_at_utc
+        """, (uid, id))
+        for job in jobs:
+            job['run_at_utc'] = _as_utc(job['run_at_utc']).isoformat()
+        entity['aeroapi_jobs'] = jobs
         entity['flight_aliases'] = _flight_aliases_for_user(database.get_db(), uid, id)
         entity['codeshare_flight_numbers'] = ', '.join(
             alias['flight_number'] for alias in entity['flight_aliases']
@@ -4692,6 +4742,8 @@ import traceback
 def update_flight_aeroapi(flight_id):
     try:
         result = update_single_flight_from_aeroapi(flight_id, force=True)
+        if result.get('success'):
+            safely_schedule_flight_aeroapi_jobs(database.get_db(), g.user['id'], flight_id)
         return jsonify(result)
     except Exception as e:
         traceback.print_exc()
@@ -4777,6 +4829,7 @@ def apply_flight_aeroapi(flight_id):
         update_values.extend([flight_id, uid])
         conn.execute(f"UPDATE flights SET {', '.join(update_fields)} WHERE id = ? AND user_id = ?", update_values)
         conn.commit()
+        safely_schedule_flight_aeroapi_jobs(conn, uid, flight_id)
         return jsonify({'success': True, 'fields_updated': len(update_fields), 'fields': selected_fields})
     except Exception as e:
         traceback.print_exc()
@@ -4801,6 +4854,7 @@ def update_missing_flights_aeroapi():
         fid = row[0]
         res = update_single_flight_from_aeroapi(fid, force=False)
         if res.get('success'):
+            safely_schedule_flight_aeroapi_jobs(conn, g.user['id'], fid)
             updated_count += 1
         elif res.get('error'):
             pass # Silent fail for bulk? Or log?
@@ -4836,6 +4890,13 @@ def _finish_aeroapi_job(conn, job_id, status, attempt_count, summary=None, error
 def run_due_aeroapi_jobs(limit=10, now_utc=None):
     conn = database.get_db()
     now_utc = _as_utc(now_utc or datetime.now(pytz.utc))
+    try:
+        reconciled = reconcile_aeroapi_jobs(conn, now_utc)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        app.logger.exception("AeroAPI schedule repair failed, continuing with existing jobs")
+        reconciled = None
     cur = conn.execute("""
         SELECT id, user_id, flight_id, job_type, attempt_count
         FROM flight_aeroapi_jobs
@@ -4855,8 +4916,13 @@ def run_due_aeroapi_jobs(limit=10, now_utc=None):
         for row in rows:
             job_id, uid, flight_id, job_type, attempt_count = row
             attempt_count = (attempt_count or 0) + 1
-            conn.execute("UPDATE flight_aeroapi_jobs SET status = 'running', attempt_count = ? WHERE id = ?", (attempt_count, job_id))
+            claimed = conn.execute("""
+                UPDATE flight_aeroapi_jobs SET status = 'running', attempt_count = ?
+                WHERE id = ? AND status IN ('pending', 'retry') AND run_at_utc <= ?
+            """, (attempt_count, job_id, _mysql_datetime(now_utc))).rowcount
             conn.commit()
+            if not claimed:
+                continue
 
             user = _load_user_for_job(uid)
             if not user:
@@ -4913,6 +4979,7 @@ def run_due_aeroapi_jobs(limit=10, now_utc=None):
         g.user = previous_user
 
     return {
+        'reconciled': reconciled,
         'processed': processed,
         'updated': updated,
         'manual_required': manual_required,

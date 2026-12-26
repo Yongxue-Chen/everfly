@@ -715,6 +715,21 @@ function formatFlightDate(str) {
     return s;
 }
 
+function flightAutoUpdateMarkup(jobs = []) {
+    if (!jobs.length) return '';
+    const labels = { pending: 'Scheduled', running: 'Updating', retry: 'Retry',
+        failed: 'Failed', manual_required: 'Review needed' };
+    const formatter = new Intl.DateTimeFormat(undefined, {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
+    });
+    return '<div class="flight-facts">' + jobs.map(job => {
+        const phase = job.job_type === 'preflight_fill' ? 'Before departure' : 'After arrival';
+        const timed = ['pending', 'retry'].includes(job.status);
+        const when = timed ? ' · ' + formatter.format(new Date(job.run_at_utc)) : '';
+        return `<div><span>AeroAPI · ${phase}</span>${escapeHtml((labels[job.status] || 'Unknown') + when)}</div>`;
+    }).join('') + '</div>';
+}
+
 function renderFlightDetailPanel(entity, stats = {}, related = {}) {
     const title = entity.flight_number || 'Flight';
     document.getElementById('entity-panel-title').textContent = [title, entity.date].filter(Boolean).join(' · ');
@@ -824,6 +839,7 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
             ${seatInfo ? `<div><span>Seat &amp; cabin</span>${escapeHtml(seatInfo)}</div>` : ''}
             ${aircraftInfo ? `<div><span>Aircraft</span>${escapeHtml(aircraftInfo)}</div>` : ''}
         </div>` : ''}
+        ${flightAutoUpdateMarkup(entity.aeroapi_jobs)}
         ${trackHtml}
         ${notesHtml}
         ${(entity.reason || codeshareAliases.length) ? `
