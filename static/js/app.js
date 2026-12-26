@@ -1896,9 +1896,9 @@ async function loadDataset(datasetKey, { resetControls = null } = {}) {
         if (request !== libraryRequest) return;
         State.cache[datasetKey] = data;
         State.libraryFlights = Array.isArray(flights) ? flights : null;
-        const now = new Date(), zones = new Map();
+        const now = new Date();
         State.libraryIndex = State.libraryFlights && libraryFlightIndex(State.libraryFlights, datasetKey,
-            f => isProfileFlightCompleted(f, now, zones));
+            f => isProfileFlightCompleted(f, now));
         if (!State.libraryIndex) {
             State.libraryCollection = '';
             if (['past','last','next'].includes(State.sort.key)) State.sort = {key:null,dir:'asc'};
@@ -3076,7 +3076,11 @@ function distanceSourceNote(flights) {
 function flightCardStatus(flight, now) {
     if (!flight.completed) return { kind: 'upcoming', text: departureReminder(flight, now) };
     const punctuality = flightPunctuality(flight);
-    if (!punctuality) return { kind: 'none', text: '' };
+    if (!punctuality) {
+        // Completed by the timetable only: say so while the real arrival may still come in.
+        const waiting = !flight.ata && now.getTime() - Date.parse(flight.completes_utc) < 86400000;
+        return waiting ? { kind: 'upcoming', text: 'Arrival not confirmed' } : { kind: 'none', text: '' };
+    }
     return punctuality === 'onTime' ? { kind: 'onTime', text: 'On time' }
         : { kind: 'delayed', text: `${Math.round(flightDelayMinutes(flight.ata, flight.sta))} min late` };
 }
@@ -3084,17 +3088,16 @@ function flightCardStatus(flight, now) {
 function renderFlights() {
     const error = State.flightError;
     const now = new Date();
-    const localTimes = new Map();
+    State.flightStages = flightStageKey(now);
     let data = [];
     for (const flight of State.cache.flights) {
-        // Use the same arrival and destination timezone rules as Journey.
         const date = String(flight.date || flight.std || '').split(/[ T]/)[0];
         const normalized = { ...flight, date };
-        const completed = isProfileFlightCompleted(normalized, now, localTimes);
+        const completed = isProfileFlightCompleted(normalized, now);
         if (State.flightPage === 'upcoming' && completed) continue;
         if (State.flightPage === 'completed' && !completed) continue;
         normalized.healthGaps = journeyMissingFields(normalized, () => completed);
-        normalized.departureTime = Date.parse(flight.std || date);
+        normalized.departureTime = journeyDepartureOrder(normalized);
         normalized.completed = completed;
         data.push(normalized);
     }
@@ -3186,10 +3189,12 @@ function renderFlights() {
     }
     const safe = (value) => escapeHtml(value || '-');
     const groupByMonth = key === 'date' || key === 'std';
-    const monthCounts = new Map();
+    // One entry per heading: order follows real time, so a local month can appear twice.
+    const monthRuns = [];
     if (groupByMonth) for (const f of data) {
         const { month } = flightCardDay(String(f.std || f.date || ''));
-        monthCounts.set(month, (monthCounts.get(month) || 0) + 1);
+        if (monthRuns.at(-1)?.month === month) monthRuns.at(-1).count++;
+        else monthRuns.push({ month, count: 1 });
     }
     let currentMonth = null;
 
@@ -3241,7 +3246,7 @@ function renderFlights() {
         const cardFigures = [cardMinutes && formatFlightDuration(cardMinutes), flightDistanceText(f)].filter(Boolean).join(' · ');
         if (groupByMonth && day.month !== currentMonth) {
             currentMonth = day.month;
-            const count = monthCounts.get(day.month);
+            const { count } = monthRuns.shift();
             const heading = document.createElement('tr');
             heading.className = 'flight-month-row';
             heading.innerHTML = `<th colspan="9" scope="rowgroup"><span>${escapeHtml(day.month)}</span> <small>${count} ${count === 1 ? 'flight' : 'flights'}</small></th>`;
@@ -4911,8 +4916,7 @@ function updateJourneyScope() {
     renderHeaderStats(State.journeyFlights);
     renderJourneyHighlights(State.cache.stats);
     document.getElementById('journey-scope-note').textContent = 'Filters apply to your overview and profile. Trends include all flights.';
-    const zones = new Map();
-    State.pendingCount = State.cache.flights.filter(f => !isProfileFlightCompleted(f, now, zones)).length;
+    State.pendingCount = State.cache.flights.filter(f => !isProfileFlightCompleted(f, now)).length;
     renderJourneyRecent(State.journeyFlights, now);
     showJourneyTab();
 }
@@ -4936,8 +4940,8 @@ function showJourneyTab() {
 function journeyDepartureOrder(flight) {
     const utc = Date.parse(flight.departure_utc);
     if (Number.isFinite(utc)) return utc;
-    // Sort incomplete records by their calendar date, without inventing a countdown.
-    const day = Date.parse(flight.date);
+    // Sort incomplete records by their best known time, without inventing a countdown.
+    const day = Date.parse(flight.sort_utc || flight.date);
     return Number.isFinite(day) ? day : Infinity;
 }
 
@@ -4986,11 +4990,19 @@ function renderJourneyNext(flight, now) {
     ticket.onclick = () => openEntityPanel('flights', flight.id);
 }
 
+// Changes only when a flight departs or completes, not on every countdown minute.
+function flightStageKey(now) {
+    return State.cache.flights.map(f => Number(isProfileFlightCompleted(f, now)) + Number(Date.parse(f.departure_utc) <= now.getTime())).join('');
+}
+
 function refreshJourneyClock() {
+    if (!document.hidden && State.currentView === 'flights' && State.cache.flights && !State.flightError) {
+        if (flightStageKey(new Date()) !== State.flightStages) renderFlights();
+        return;
+    }
     if (document.hidden || State.currentView !== 'profile' || State.journeyTab !== 'overview' || !State.journeyFlights) return;
     const now = new Date();
-    const zones = new Map();
-    const pending = State.cache.flights.filter(f => !isProfileFlightCompleted(f, now, zones));
+    const pending = State.cache.flights.filter(f => !isProfileFlightCompleted(f, now));
     if (pending.length !== State.pendingCount && !State.focusedTrack) updateJourneyScope();
     else renderJourneyNext(State.nextFlight, now);
 }
@@ -4999,9 +5011,8 @@ function renderJourneyRecent(flights, now) {
     const container = document.getElementById('journey-recent');
     container.replaceChildren();
     const completed = [], pending = [];
-    const zones = new Map();
     for (const flight of flights) {
-        (isProfileFlightCompleted(flight, now, zones) ? completed : pending).push(flight);
+        (isProfileFlightCompleted(flight, now) ? completed : pending).push(flight);
     }
     completed.sort((a,b) => journeyDepartureOrder(b) - journeyDepartureOrder(a));
     pending.sort((a,b) => journeyDepartureOrder(a) - journeyDepartureOrder(b));
@@ -5046,39 +5057,13 @@ function renderProfileMap(flights, selectedYear) {
     });
 }
 
-function isProfileFlightCompleted(flight, now = new Date(), localTimes = null) {
-    // Database arrival values are destination-local wall times, not browser-local.
-    const timeZone = flight.dest_timezone || 'UTC';
-    let localNow = localTimes?.get(timeZone);
-    if (!localNow) {
-        try {
-            const parts = new Intl.DateTimeFormat('en-GB', {
-                timeZone, year: 'numeric', month: '2-digit',
-                day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
-            }).formatToParts(now);
-            const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
-            localNow = `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`;
-        } catch (_) {
-            localNow = now.toISOString().slice(0, 19).replace('T', ' ');
-        }
-        localTimes?.set(timeZone, localNow);
-    }
-    for (const arrival of [flight.ata, flight.arr_time_actual, flight.sta, flight.arr_time_scheduled]) {
-        if (!arrival) continue;
-        let value = String(arrival).trim();
-        if (/^\d{2}:\d{2}(:\d{2})?$/.test(value)) value = `${flight.date} ${value}`;
-        if (!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(value)) continue;
-        if (/(Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
-            const timestamp = Date.parse(value.replace(' ', 'T'));
-            if (Number.isFinite(timestamp)) return timestamp <= now.getTime();
-        } else {
-            value = value.replace('T', ' ').slice(0, 19);
-            if (value.length === 16) value += ':00';
-            return value <= localNow;
-        }
-    }
-    // With no arrival time, keep today's flights unfinished until the day ends.
-    return /^\d{4}-\d{2}-\d{2}$/.test(flight.date || '') && flight.date < localNow.slice(0, 10);
+// The server works out when each flight completes, using airport timezones and delays.
+function isProfileFlightCompleted(flight, now = new Date()) {
+    const end = Date.parse(flight.completes_utc);
+    if (Number.isFinite(end)) return end <= now.getTime();
+    // Without that moment, wait until the date has ended in every timezone.
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(flight.date || '') ? Date.parse(flight.date) : NaN;
+    return day + 36 * 3600000 <= now.getTime();
 }
 
 function refreshProfileGlobeLayers({ resetCamera = false } = {}) {

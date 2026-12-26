@@ -9,25 +9,20 @@ const context = vm.createContext({ Intl, Date });
 vm.runInContext(helper, context);
 const completed = context.isProfileFlightCompleted;
 const now = new Date('2027-01-02T00:00:00Z');
-const flight = { date: '2027-01-02', dest_timezone: 'Asia/Shanghai' };
-assert.equal(completed({ ...flight, sta: '2027-01-02 07:59:00' }, now), true);
-assert.equal(completed({ ...flight, sta: '2027-01-02 08:01:00' }, now), false);
-assert.equal(completed({ ...flight, sta: '2027-01-02 08:00:00' }, now), true);
-assert.equal(completed({ ...flight, ata: '2027-01-02 09:00:00', sta: '2027-01-02 07:00:00' }, now), false);
-assert.equal(completed({ ...flight, ata: '2027-01-02 07:00:00', sta: '2027-01-02 09:00:00' }, now), true);
-assert.equal(completed({ ...flight, sta: '07:30' }, now), true);
-assert.equal(completed({ ...flight, sta: '2027-01-02T01:00:00+02:00' }, now), true);
-assert.equal(completed({ ...flight, sta: '2027-01-02T01:00:00Z' }, now), false);
+const flight = { date: '2027-01-02' };
+// The server supplies the completion moment; the browser only compares it.
+assert.equal(completed({ ...flight, completes_utc: '2027-01-02T00:00:00+00:00' }, now), true);
+assert.equal(completed({ ...flight, completes_utc: '2027-01-02T00:01:00+00:00' }, now), false);
+assert.equal(completed({ ...flight, date: '2026-12-01', completes_utc: '2027-01-03T00:00:00+00:00' }, now), false);
+// Without it, wait until the date has ended everywhere.
 assert.equal(completed(flight, now), false);
-assert.equal(completed({ ...flight, date: '2027-01-01' }, now), true);
-assert.equal(completed({ ...flight, date: '2027-01-03' }, now), false);
+assert.equal(completed({ date: '2027-01-01' }, now), false);
+assert.equal(completed({ date: '2026-12-31' }, now), true);
 assert.equal(completed({}, now), false);
-assert.equal(completed({ ...flight, dest_timezone: 'Invalid', sta: '2027-01-02 01:00:00' }, now), false);
-assert.equal(completed({ ...flight, dest_timezone: 'America/New_York', sta: '2027-01-01 20:00:00' }, now), false);
-assert.equal(completed({ ...flight, dest_timezone: 'Europe/London', sta: '2027-07-01 13:00:00' }, new Date('2027-07-01T12:00:00Z')), true);
+assert.equal(completed({ date: 'bad' }, now), false);
 assert.match(source, /color: completed \? palette.completed : palette.pending/);
 assert.match(source, /dashArray: completed \? null : '8 6'/);
-console.log('Profile route status: 17 checks passed');
+console.log('Profile route status: 10 checks passed');
 
 const removed = [];
 const map = { removeLayer: layer => removed.push(layer), invalidateSize: () => {} };
@@ -143,5 +138,5 @@ for (const type of ['map', 'satellite']) {
     assert.deepEqual(routes[0].points, routes[1].points, 'Return-flight dashes must have identical path direction');
     assert.ok(routes.every(l=>l.options.dashArray === '8 6'));
 }
-assert.equal(completed({date:'2026-11-29',sta:'2026-11-30 07:15:00',dest_timezone:'Asia/Kuala_Lumpur'},new Date('2026-10-15T12:00:00Z')),false);
+assert.equal(completed({date:'2026-11-29',completes_utc:'2026-11-29T23:15:00+00:00'},new Date('2026-10-15T12:00:00Z')),false);
 console.log('Pending round-trip dash alignment: 7 checks passed');

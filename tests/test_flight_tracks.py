@@ -165,6 +165,12 @@ class FlightTrackTests(unittest.TestCase):
         self.assertTrue(self.request('POST', now=now).get_json()['refreshed'])
         self.assertEqual(self.fetch_aeroapi_data.call_args.args[1], '2024-05-01T15:05:10Z')
 
+    def test_refresh_looks_up_the_airline_icao_number(self):
+        self.flight.update(airline_id=7, flight_number='AB12')
+        self.conn.execute.return_value.fetchone.return_value = ('AB', 'ABC')
+        self.request('POST')
+        self.assertEqual(self.fetch_aeroapi_data.call_args.args[0], 'ABC12')
+
     def test_refresh_reason_is_safe(self):
         for error, reason in [(ValueError('API Status 429'), 'rate_limit'),
                               (ValueError('API Status 403'), 'access'),

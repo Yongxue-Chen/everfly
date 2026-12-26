@@ -55,12 +55,55 @@ def arrival(flight):
     return local_time(flight, 'ata', 'dest') or local_time(flight, 'sta', 'dest')
 
 
-def completed(flight, now):
-    end = arrival(flight)
-    if end:
-        return end <= now
+def departure(flight):
+    """When the flight left or should leave, for ordering. A bare date counts from its first minute."""
+    return next(filter(None, (local_time(flight, key, 'origin') for key in
+                              ('atd', 'dep_time_actual', 'std', 'dep_time_scheduled', 'date'))), None)
+
+
+def completion(flight):
+    """The moment the flight counts as completed.
+
+    A recorded arrival is final. Until there is one, a late departure moves the
+    expected arrival by the same delay, but an early one never brings it forward.
+    """
+    def first(side, *keys):
+        return next(filter(None, (local_time(flight, key, side) for key in keys)), None)
+
+    landed = first('dest', 'ata', 'arr_time_actual')
+    if landed:
+        return landed
+    due = first('dest', 'sta', 'arr_time_scheduled')
+    scheduled = first('origin', 'std', 'dep_time_scheduled')
+    left = first('origin', 'atd', 'dep_time_actual')
+    if due and scheduled and due <= scheduled:
+        due = None  # Contradictory schedule: the arrival cannot be trusted.
+    if due and scheduled and left:
+        return max(due, left + (due - scheduled))
+    start = left or scheduled
+    if due and not (start and due <= start):
+        return due
+    # Without a usable arrival, wait for the day to end and for the flight to be flown.
     day = local_time(flight, 'date', 'dest')
-    return bool(day and day + timedelta(days=1) <= now)
+    day = day and day + timedelta(days=1)
+    flown = start and start + timedelta(hours=1 + (direct_km(flight) or 0) / 800)
+    return max(filter(None, (day, flown)), default=None)
+
+
+def completed(flight, now):
+    end = completion(flight)
+    return bool(end and end <= now)
+
+
+def timing(flight):
+    """Instants the pages use for status and order, so they need no timezone rules of their own."""
+    return {name: value.isoformat() if value else None for name, value in
+            (('completes_utc', completion(flight)), ('sort_utc', departure(flight)))}
+
+
+def newest_first(flights):
+    flights.sort(key=lambda flight: (flight['sort_utc'] or '', flight['id']), reverse=True)
+    return flights
 
 
 def distance_km(point, airport_coords):

@@ -147,6 +147,28 @@ const fixture = [
         assert.match(await page.innerText('.next-heading'),/In 1h 30m/);
         assert.match(await page.innerText('.next-footer'),/Confirm departure terminal/);
         assert.match(await page.innerText('.journey-recent-flight'),/LATER/);
+        // Status and order follow real time, and an open list moves a flight on once it lands.
+        const stages = await page.evaluate(()=>{
+            const saved = State.cache.flights, view = State.currentView, flightPage = State.flightPage;
+            const at = minutes => new Date(Date.now()+minutes*60000).toISOString();
+            const base = {...saved[1],date:at(0).slice(0,10),atd:null,ata:null};
+            State.cache.flights = [
+                {...base,id:91,flight_number:'WAIT',departure_utc:at(-300),sort_utc:at(-300),completes_utc:at(-5)},
+                {...base,id:92,flight_number:'AIR',atd:'2099-01-01 01:00',std:'2099-01-01 01:00',departure_utc:at(-60),sort_utc:at(-60),completes_utc:at(60)},
+                {...base,id:93,flight_number:'NEXT',std:'2098-01-01 01:00',departure_utc:at(90),sort_utc:at(90),completes_utc:at(300)}];
+            State.currentView = 'flights'; State.flightPage = 'all'; renderFlights();
+            const read = () => [...document.querySelectorAll('#flights-table .flight-card-head')].map(e=>e.textContent.replace(/^.*?(WAIT|AIR|NEXT)/,'$1 '));
+            const all = read();
+            State.flightPage = 'upcoming'; renderFlights();
+            const before = read();
+            State.cache.flights[1].completes_utc = at(-1); refreshJourneyClock();
+            const after = read();
+            State.cache.flights = saved; State.currentView = view; State.flightPage = flightPage; renderFlights();
+            return {all,before,after};
+        });
+        assert.deepEqual(stages.all,['NEXT In 1h 30m','AIR Departed','WAIT Arrival not confirmed']);
+        assert.deepEqual(stages.before,['AIR Departed','NEXT In 1h 30m']);
+        assert.deepEqual(stages.after,['NEXT In 1h 30m']);
         await page.evaluate(()=>updateJourneyScope());
         await page.locator('[data-journey-tab="statistics"]').click();
         assert.ok(await page.isHidden('#journey-next'));

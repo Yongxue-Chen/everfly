@@ -2690,9 +2690,13 @@ def _aeroapi_ident_candidates(flight_number, airline_id, conn, uid):
 
 
 def _fetch_aeroapi_data_for_flight(flight, conn, uid, start_str, end_str):
+    return _fetch_aeroapi_data_for_number(flight[0], flight[9], conn, uid, start_str, end_str)
+
+
+def _fetch_aeroapi_data_for_number(flight_number, airline_id, conn, uid, start_str, end_str):
     """Look up a flight using its ICAO ident first, then its stored ident."""
     last_error = None
-    for ident in _aeroapi_ident_candidates(flight[0], flight[9], conn, uid):
+    for ident in _aeroapi_ident_candidates(flight_number, airline_id, conn, uid):
         try:
             flights = fetch_aeroapi_data(ident, start_str, end_str)
         except ValueError as exc:
@@ -3526,17 +3530,21 @@ def _entity_response(entity_type, entity, stats=None, related=None):
 
 
 def _related_flights(where_clause, params):
-    return query_db(f'''
+    flights = query_db(f'''
         SELECT f.id, f.date, f.flight_number, f.airline_id, f.aircraft_model_id,
                f.origin_airport_id, f.dest_airport_id, f.distance, f.duration_actual,
+               f.std, f.atd, oa.timezone AS origin_timezone,
                oa.iata_code AS origin_code, da.iata_code AS dest_code, al.name AS airline_name
         FROM flights f
         LEFT JOIN airports oa ON f.origin_airport_id = oa.id AND oa.user_id = ?
         LEFT JOIN airports da ON f.dest_airport_id = da.id AND da.user_id = ?
         LEFT JOIN airlines al ON f.airline_id = al.id AND al.user_id = ?
         WHERE f.user_id = ? AND ({where_clause})
-        ORDER BY f.date DESC LIMIT 50
+        ORDER BY f.date DESC
     ''', params)
+    for flight in flights or []:
+        flight.update(flight_tracks.timing(flight))
+    return flight_tracks.newest_first(flights or [])[:50]
 
 
 @app.route('/api/entities/flights/<int:id>', methods=['GET'])
@@ -3634,7 +3642,7 @@ def _fetch_track_positions(fa_id):
 
 def _track_flight(id, uid):
     return query_db('''
-        SELECT f.id, f.flight_number, f.date, f.track_data, f.std, f.sta, f.atd, f.ata,
+        SELECT f.id, f.flight_number, f.airline_id, f.date, f.track_data, f.std, f.sta, f.atd, f.ata,
                f.origin_airport_id, f.dest_airport_id,
                oa.lat AS origin_lat, oa.lon AS origin_lon, oa.iata_code AS origin_code,
                oa.icao_code AS origin_icao, oa.timezone AS origin_timezone,
@@ -3740,10 +3748,10 @@ def get_flight_track(id):
             day = str(flight['date'])
             window = (build_aeroapi_departure_day_window(day, origin_tz) if origin_tz
                       else build_aeroapi_unknown_timezone_window(day))
-            ident = flight['flight_number'].replace(' ', '').upper()
             # The departure day can straddle the rolling API limit.
             start = max(window[0], cutoff.strftime('%Y-%m-%dT%H:%M:%SZ'))
-            fa_id = _track_match(flight, fetch_aeroapi_data(ident, start, window[1]))
+            fa_id = _track_match(flight, _fetch_aeroapi_data_for_number(
+                flight['flight_number'], flight.get('airline_id'), database.get_db(), uid, start, window[1]))
             if not fa_id:
                 info['refresh_reason'] = 'no_match'
             track = _archive_track(flight, uid, fa_id, previous)
@@ -3887,6 +3895,7 @@ def get_detailed_flights():
         item.pop('track_data', None)
         item['departure_utc'] = _journey_departure_utc(item)
         item.update(flight_tracks.planned_figures(item))
+        item.update(flight_tracks.timing(item))
         item['flight_aliases'] = aliases_by_flight.get(item['id'], [])
         item['codeshare_flight_numbers'] = ', '.join(
             alias['flight_number'] for alias in item['flight_aliases']
@@ -3906,7 +3915,7 @@ def get_detailed_flights():
         }
         flights.append(item)
 
-    return jsonify(flights)
+    return jsonify(flight_tracks.newest_first(flights))
 
 def _run_ident_update(flight, f_num_clean, f_date, origin_tz_name, conn, uid, flight_id, force, refresh=False):
     """Precise update via /flights/{ident}. Only usable within AeroAPI's 2-day future window."""
