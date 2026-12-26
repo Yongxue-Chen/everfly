@@ -1,3 +1,31 @@
+// A flight touching the same airport or city twice counts once for that record.
+function libraryFlightIndex(flights, datasetKey, completed) {
+    const fields = {
+        cities: ['origin_city_id', 'dest_city_id'],
+        airports: ['origin_airport_id', 'dest_airport_id'],
+        airlines: ['airline_id'],
+        aircraft_models: ['aircraft_model_id']
+    }[datasetKey];
+    const index = new Map();
+    for (const flight of flights) {
+        const done = completed(flight);
+        const ids = new Set(fields.map(field => flight[field]).filter(Boolean).map(String));
+        for (const id of ids) {
+            if (!index.has(id)) index.set(id, {past: [], upcoming: [], last: '', next: ''});
+            const item = index.get(id);
+            const date = flight.date || '';
+            if (done) {
+                item.past.push(flight);
+                if (date > item.last) item.last = date;
+            } else {
+                item.upcoming.push(flight);
+                if (date && (!item.next || date < item.next)) item.next = date;
+            }
+        }
+    }
+    return index;
+}
+
 // Journey uses product families, not operational aircraft type designators.
 // Prefer the structured catalog fields. Never infer a family from a partial number.
 function aircraftLabels(aircraft) {

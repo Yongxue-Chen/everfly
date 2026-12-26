@@ -20,6 +20,7 @@ const fixture = [
         let empty = false;
         let estimated = false;
         let weatherRequests = 0;
+        let libraryFixture = false;
         const template = fs.readFileSync(path.join(root,'templates/index.html'),'utf8').replace(/{{ user\| tojson \| safe }}/, '{"id":1,"username":"UI Test"}').replace('{{ csrf_token() }}','test');
         await page.route('http://ui.test/**', async route => {
             const pathname = new URL(route.request().url()).pathname;
@@ -33,6 +34,10 @@ const fixture = [
                     {lat:40,lon:-179,altitude_m:1000,speed_kmh:400,timestamp:'2024-01-01T00:01:00Z'},
                     {lat:40,lon:-176,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:11:00Z'}
                 ]};
+            else if (pathname === '/api/flights/detailed' && libraryFixture) data = [
+                {...fixture[0],aircraft_model_id:1},
+                {...fixture[1],origin_city_id:2,aircraft_model_id:2}
+            ];
             else if (pathname === '/api/flights/detailed') data = empty ? [] : fixture;
             else if (pathname === '/api/aircraft_models') data = [
                 {id:1,manufacturer:'Airbus',model:'319',series:'100',name:'319-111'},
@@ -369,12 +374,25 @@ const fixture = [
         assert.ok((await page.locator('#flights-table tbody tr').textContent()).includes('TEST1'));
         await page.locator('#flight-health-filter').click();
         assert.equal(await page.locator('#flights-table tbody tr').count(),2);
+        libraryFixture = true;
         await page.evaluate(()=>navigateTo('datasets'));
         await page.waitForFunction(()=>document.querySelectorAll('.library-overview-card').length===4);
         assert.equal(await page.locator('#view-datasets .tabs').count(),0);
         assert.equal(await page.locator('#view-datasets button:disabled').count(),0);
         assert.equal(await page.locator('#dataset-results-status').textContent(),'2 records');
         assert.equal(await page.locator('.library-overview-card[aria-pressed="true"]').count(),1);
+        assert.deepEqual(await page.locator('#library-collection b').allTextContents(),['2','2','1','0']);
+        await page.selectOption('#dataset-sort','next:asc');
+        assert.ok((await page.locator('#dataset-table tbody tr').first().textContent()).startsWith('B'));
+        await page.click('[data-collection="upcoming"]');
+        assert.equal(await page.locator('#dataset-table tbody tr').count(),1);
+        await page.click('.library-history .upcoming');
+        assert.match(await page.innerText('.flight-list-row'),/TEST2/);
+        await page.keyboard.press('Escape');
+        await page.click('[data-collection="unused"]');
+        assert.ok(await page.isVisible('#dataset-empty-state'));
+        await page.click('#dataset-filter-reset');
+        await page.selectOption('#dataset-sort','');
         await page.locator('#dataset-search').fill('UK');
         assert.equal(await page.locator('#dataset-results-status').textContent(),'1 of 2 records');
         assert.equal(await page.locator('#dataset-table tbody tr').count(),1);
@@ -413,6 +431,12 @@ const fixture = [
         assert.equal(await page.locator('.app-toast').textContent(),'Library feedback ready');
         await page.locator('.library-overview-card[data-dataset-key="aircraft_models"]').click();
         await page.waitForSelector('#filter-aircraft-family',{state:'attached'});
+        assert.deepEqual(await page.locator('#library-collection b').allTextContents(),['3','1','1','1']);
+        await page.click('[data-collection="past"]');
+        assert.equal(await page.locator('.library-card').count(),1);
+        assert.match(await page.innerText('.library-card .library-history'),/Last 2024-01-01/);
+        await page.click('[data-collection=""]');
+        libraryFixture = false;
         await page.setViewportSize({width:320,height:740});
         await page.click('#dataset-filter-toggle');
         await page.selectOption('#filter-aircraft-family','Airbus A320 Family');

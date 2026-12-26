@@ -143,6 +143,9 @@ const State = {
     journeyCharts: {},
     libraryViewMode: 'table',
     libraryFilters: {},
+    libraryCollection: '',
+    libraryFlights: null,
+    libraryIndex: null,
     filter: '',
     sort: { key: null, dir: 'asc' }
 };
@@ -576,7 +579,7 @@ async function deleteCurrentEntityPanel(button = null) {
         showToast(`${ENTITY_LABELS[current.type] || 'Record'} deleted.`);
         if (State.currentView === 'profile') loadProfile();
         if (State.currentView === 'flights') loadFlights();
-        if (State.currentView === 'datasets' && State.currentDataset === current.type) loadDataset(current.type, { resetControls: false });
+        if (State.currentView === 'datasets' && (current.type === 'flights' || State.currentDataset === current.type)) loadDataset(State.currentDataset, { resetControls: false });
     } catch (error) {
         showToast(error?.message || 'Delete failed.', 'error');
     } finally {
@@ -1795,6 +1798,11 @@ function toggleLibraryFilters(open) {
 function renderLibrarySort(config) {
     const select = document.getElementById('dataset-sort');
     select.replaceChildren(new Option('Default order', ''));
+    if (State.libraryIndex) {
+        select.add(new Option('Most completed flights', 'past:desc'));
+        select.add(new Option('Most recent flight', 'last:desc'));
+        select.add(new Option('Next flight first', 'next:asc'));
+    }
     for (const {key, label} of config.columns) {
         const numeric = key === 'lat' || key === 'lon';
         select.add(new Option(label + (numeric ? ' · Low to high' : ' · A–Z'), key + ':asc'));
@@ -1823,17 +1831,30 @@ async function loadDataset(datasetKey, { resetControls = null } = {}) {
         State.filter = '';
         State.sort = librarySorts.get(datasetKey) || { key: null, dir: 'asc' };
         State.libraryFilters = {};
+        State.libraryCollection = '';
         document.getElementById('dataset-search').value = '';
         toggleLibraryFilters(false);
     }
-    renderLibrarySort(config);
     setLibraryLoading(true);
     updateLibraryControlLabels(datasetKey);
     try {
-        const data = await API.get(config.endpoint);
+        const [data, flights] = await Promise.all([
+            API.get(config.endpoint),
+            switchingDataset && State.libraryFlights ? State.libraryFlights : API.get('flights/detailed').catch(() => null)
+        ]);
         if (!Array.isArray(data)) throw new Error(data?.error || `${config.label} could not be loaded.`);
         if (request !== libraryRequest) return;
         State.cache[datasetKey] = data;
+        State.libraryFlights = Array.isArray(flights) ? flights : null;
+        const now = new Date(), zones = new Map();
+        State.libraryIndex = State.libraryFlights && libraryFlightIndex(State.libraryFlights, datasetKey,
+            f => isProfileFlightCompleted(f, now, zones));
+        if (!State.libraryIndex) {
+            State.libraryCollection = '';
+            if (['past','last','next'].includes(State.sort.key)) State.sort = {key:null,dir:'asc'};
+        }
+        renderLibrarySort(config);
+        renderCollectionFilters(data);
 
         if (datasetKey === 'airports') {
             const cities = await API.get('cities');
@@ -1856,6 +1877,7 @@ async function loadDataset(datasetKey, { resetControls = null } = {}) {
     } catch (error) {
         if (request !== libraryRequest) return;
         State.cache[datasetKey] = [];
+        document.getElementById('library-collection').hidden = true;
         renderLibraryError(error?.message || `${config.label} could not be loaded.`);
         renderLibraryOverview();
     } finally {
@@ -1876,6 +1898,7 @@ function filterDataset() {
 function resetLibraryFilters() {
     State.filter = '';
     State.libraryFilters = {};
+    State.libraryCollection = '';
     const search = document.getElementById('dataset-search');
     if (search) search.value = '';
     renderLibraryFilters(State.currentDataset);
@@ -1952,9 +1975,74 @@ function switchLibraryView(mode) {
     renderDatasetTable(config, data);
 }
 
+function renderCollectionFilters(data) {
+    const bar = document.getElementById('library-collection');
+    bar.replaceChildren();
+    bar.hidden = !data.length;
+    if (!State.libraryIndex) {
+        bar.textContent = 'Flight history unavailable';
+        return;
+    }
+    const places = ['cities','airports'].includes(State.currentDataset);
+    const options = [
+        ['', 'All'], ['past', places ? 'Visited' : 'Flown'], ['upcoming', 'Upcoming'], ['unused', 'Unused']
+    ];
+    for (const [key, label] of options) {
+        const count = data.filter(item => matchesCollection(item, key)).length;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.collection = key;
+        button.setAttribute('aria-pressed', String(State.libraryCollection === key));
+        button.innerHTML = `${label} <b>${count}</b>`;
+        button.onclick = () => {
+            State.libraryCollection = key;
+            renderDatasetTable(DATASETS[State.currentDataset], data);
+        };
+        bar.append(button);
+    }
+}
+
+function matchesCollection(item, key) {
+    const entry = State.libraryIndex?.get(String(item.id));
+    if (!key) return true;
+    return key === 'unused' ? !entry : Boolean(entry?.[key]?.length);
+}
+
+function appendFlightHistory(container, item) {
+    const entry = State.libraryIndex?.get(String(item.id));
+    if (!entry) return;
+    const strip = document.createElement('div');
+    strip.className = 'library-history';
+    const title = entityDisplayName(State.currentDataset, item);
+    for (const [group, label, date] of [
+        [entry.past, 'completed', entry.last],
+        [entry.upcoming, 'upcoming', entry.next]
+    ]) {
+        if (!group.length) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = label;
+        button.textContent = group.length + ' ' + label;
+        button.setAttribute('aria-label', `${title} · ${group.length} ${label} flights`);
+        button.onclick = event => {
+            event.stopPropagation();
+            openFlightListModal(title + ' · ' + label, group);
+        };
+        strip.append(button);
+        if (date && container.classList.contains('library-card')) {
+            const time = document.createElement('small');
+            time.textContent = (label === 'completed' ? 'Last ' : 'Next ') + date;
+            strip.append(time);
+        }
+    }
+    container.append(strip);
+}
+
 function updateLibraryResults(visible, total) {
+    document.querySelectorAll('#library-collection button').forEach(button =>
+        button.setAttribute('aria-pressed', String(button.dataset.collection === State.libraryCollection)));
     const count = Object.values(State.libraryFilters || {}).filter(Boolean).length;
-    const filtered = Boolean(State.filter || count);
+    const filtered = Boolean(State.filter || count || State.libraryCollection);
     document.querySelector('#dataset-filter-toggle span').textContent = count ? `Filters (${count})` : 'Filters';
     const status = document.getElementById('dataset-results-status');
     const reset = document.getElementById('dataset-filter-reset');
@@ -2127,6 +2215,7 @@ function renderDatasetCards(config, data, processedData = getProcessedDatasetDat
         actionsDiv.appendChild(delBtn);
 
         card.innerHTML = cardHTML;
+        appendFlightHistory(card, item);
         card.appendChild(actionsDiv);
         container.appendChild(card);
     });
@@ -2241,6 +2330,7 @@ function renderDatasetTable(config, data) {
         summary.textContent = fields.map(key => tr.cells[config.columns.findIndex(col => col.key === key)].textContent)
             .filter(value => value && value !== '-').join(' · ');
         primary.append(summary);
+        appendFlightHistory(primary, item);
         const more = document.createElement('button');
         more.type = 'button';
         more.className = 'record-more';
@@ -3606,7 +3696,8 @@ async function openEditFlightModal(item) {
             throw new Error(`Save failed: ${res.error}`);
         }
         showToast('Flight updated.');
-        loadFlights();
+        if (State.currentView === 'datasets') loadDataset(State.currentDataset);
+        else loadFlights();
         return true;
     });
 }
@@ -3643,6 +3734,7 @@ async function openAddFlightModal() {
 
             if (State.currentView === 'flights') loadFlights();
             if (State.currentView === 'profile') loadProfile(); // Update profile counts
+            if (State.currentView === 'datasets') loadDataset(State.currentDataset);
             showToast('Flight added.');
 
             // Manual update only via cloud button
@@ -5203,6 +5295,8 @@ function withAircraftFamily(item) {
 function getProcessedDatasetData(config, data) {
     let processedData = config === DATASETS.aircraft_models ? data.map(withAircraftFamily) : [...data];
 
+    if (State.libraryCollection) processedData = processedData.filter(item => matchesCollection(item, State.libraryCollection));
+
     // 1. Text Filter
     if (State.filter) {
         processedData = processedData.filter(item => {
@@ -5276,6 +5370,13 @@ function getProcessedDatasetData(config, data) {
             ? new Map((State.cache[column.lookup] || []).map(item => [item.id, item[column.display]]))
             : null;
         processedData.sort((a, b) => {
+            if (['past','last','next'].includes(State.sort.key)) {
+                const metric = item => {
+                    const entry = State.libraryIndex?.get(String(item.id));
+                    return State.sort.key === 'past' ? entry?.past.length || 0 : entry?.[State.sort.key];
+                };
+                return compareDatasetValues(metric(a), metric(b), State.sort.dir);
+            }
             let valA = a[State.sort.key];
             let valB = b[State.sort.key];
 

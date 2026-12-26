@@ -3772,3 +3772,45 @@ body:has(.track-viewer[open]) { overflow: hidden; }
 @media (max-width: 480px) {
     .aircraft-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+/* Library flight history */
+#library-collection:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(4,minmax(0,1fr));
+    gap: 4px;
+    padding: 4px;
+    margin: 0 0 12px;
+    border-radius: 13px;
+    background: #e8eff7;
+    color: #435f7d;
+}
+#library-collection button {
+    background: transparent;
+    color: inherit;
+    border: 0;
+    border-radius: 10px;
+    min-height: 44px;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+#library-collection b { margin-left: 4px; }
+#library-collection button[aria-pressed="true"] { background: #fff; color: #075cae; box-shadow: 0 1px 5px #17314f1c; }
+.library-history { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 5px; }
+.library-history button {
+    border: 0;
+    border-radius: 9px;
+    padding: 7px 10px;
+    color: #07604e;
+    background: #e1f5ee;
+    font: inherit; font-size: 12px; font-weight: 600;
+    cursor: pointer;
+}
+.library-history button.upcoming { color: #155597; background: #e4f0ff; }
+.library-history button:hover { text-decoration: underline; }
+.library-card .library-history { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; color: #526781; }
+@media (max-width: 768px) {
+    #library-collection button { padding: 3px 0; font-size: 12px; }
+    #library-collection b { display: block; margin: 2px 0 0; font-size: 14px; }
+    .library-history button { min-height: 44px; }
+}

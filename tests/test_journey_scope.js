@@ -75,3 +75,16 @@ for (const model of ['318','A319','A320neo','321-251N','A321XLR']) {
 assert.equal(context.aircraftLabels({manufacturer:'Airbus',model:'A220'}).family,'Airbus A220');
 assert.equal(context.aircraftLabels({manufacturer:'Boeing',model:'737-800'}).family,'Boeing 737');
 assert.equal(context.aircraftLabels({manufacturer:'Other',model:'319'}).family,'Other 319');
+
+const visits = [
+    {id:1,date:'2025-02-01',origin_city_id:1,dest_city_id:'1',airline_id:1},
+    {id:2,date:'2025-01-01',origin_city_id:1,dest_city_id:2,airline_id:1},
+    {id:3,date:'2099-05-01',origin_city_id:1,dest_city_id:2},
+    {id:4,date:'2099-04-01',origin_city_id:1,dest_city_id:2}
+];
+const history = context.libraryFlightIndex(visits,'cities',completed);
+assert.equal(history.get('1').past.length,2);
+assert.equal(history.get('1').last,'2025-02-01');
+assert.equal(history.get('1').next,'2099-04-01');
+assert.equal(context.libraryFlightIndex(visits,'airlines',completed).size,1);
+assert.equal(context.libraryFlightIndex(visits,'airports',completed).size,0);
