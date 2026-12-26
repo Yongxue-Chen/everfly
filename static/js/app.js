@@ -553,6 +553,8 @@ function closeEntityPanel() {
     const trigger = State.entityPanelTrigger;
     State.entityPanelTrigger = null;
     if (trigger?.isConnected) trigger.focus();
+    // The record may have been corrected or deleted from its details.
+    if (State.currentView === 'quality') loadDataQuality();
 }
 
 function updateEntityPanelNavigation() {
@@ -573,13 +575,14 @@ function goBackEntityPanel() {
 
 function editEntityFromPanel(type, entity) {
     if (type === 'flights') {
-        const flight = State.cache.flights.find(item => item.id === entity.id) || entity;
-        openEditFlightModal(flight);
+        // The panel is reloaded after each save, so its values are never older than the list's.
+        openEditFlightModal({ ...State.cache.flights.find(item => item.id === entity.id), ...entity });
         return;
     }
     openEditDatasetModal(entity, type, () => {
         openEntityPanel(type, entity.id, false);
         if (State.currentView === 'datasets' && State.currentDataset === type) loadDataset(type);
+        if (State.currentView === 'quality') loadDataQuality();
     });
 }
 
@@ -1469,7 +1472,8 @@ function _renderWeatherBody(w) {
 const ROUTE_MAP = {
     'profile': '/profile',
     'flights': '/flights',
-    'datasets': '/library'
+    'datasets': '/library',
+    'quality': '/data-check'
 };
 
 // Reverse mapping: URL path -> view name
@@ -1478,7 +1482,8 @@ const PATH_TO_VIEW = {
     '/flights': 'flights',
     '/flights/upcoming': 'flights',
     '/flights/completed': 'flights',
-    '/library': 'datasets'
+    '/library': 'datasets',
+    '/data-check': 'quality'
 };
 
 function navigateTo(viewName, updateHistory = true, path = ROUTE_MAP[viewName]) {
@@ -1527,6 +1532,9 @@ function navigateTo(viewName, updateHistory = true, path = ROUTE_MAP[viewName]) 
     } else if (viewName === 'datasets') {
         document.getElementById('view-datasets').style.display = 'block';
         loadDataset(State.currentDataset);
+    } else if (viewName === 'quality') {
+        document.getElementById('view-quality').style.display = 'block';
+        loadDataQuality();
     }
 }
 
@@ -2982,17 +2990,102 @@ function updateFlightHealthControl(count) {
     const button = document.getElementById('flight-health-filter');
     if (!button) return;
     if (!count) State.flightHealthOnly = false;
-    button.disabled = count === 0;
     button.classList.toggle('is-healthy', count === 0);
     button.classList.toggle('active', State.flightHealthOnly);
     button.setAttribute('aria-pressed', String(State.flightHealthOnly));
-    button.title = count ? 'Show only flights with missing required data' : 'No flights need attention';
+    button.title = count ? 'Show only flights that need attention' : 'Open Data check';
     button.innerHTML = count
         ? `<i class="fa-solid fa-triangle-exclamation"></i><span>Needs attention · ${count}</span>`
         : '<i class="fa-solid fa-circle-check"></i><span>All flights healthy</span>';
 }
 
+// --- Data check ---
+const QUALITY_LEVELS = [
+    ['problem', 'Problems', 'Contradictions that are probably wrong', 'fa-circle-exclamation'],
+    ['missing', 'Missing', 'Information every record should have', 'fa-circle-question'],
+    ['optional', 'Optional', 'Nice to have, or worth a look', 'fa-circle-info']
+];
+const QUALITY_TYPES = { flights: 'Flights', airports: 'Airports', cities: 'Cities', airlines: 'Airlines', aircraft_models: 'Aircraft' };
+let qualityRequest = 0;
+
+async function loadDataQuality() {
+    const request = ++qualityRequest;
+    const results = document.getElementById('quality-results');
+    results.setAttribute('aria-busy', 'true');
+    let report;
+    try {
+        report = await API.get('data-quality');
+        if (!Array.isArray(report?.records)) throw new Error(report?.error || 'Your records could not be checked.');
+    } catch (error) {
+        report = { error: error?.message || 'Your records could not be checked.' };
+    }
+    // A newer check, for example after an edit, replaces this one.
+    if (request !== qualityRequest) return;
+    results.removeAttribute('aria-busy');
+    State.quality = report;
+    renderDataQuality();
+}
+
+function qualityRecords(level) {
+    return State.quality.records.filter(record => record.issues.some(item => item.level === level));
+}
+
+function showQualityLevel(level) {
+    State.qualityLevel = level;
+    renderDataQuality();
+    document.querySelector(`[data-quality-level="${level}"]`).focus();
+}
+
+function renderDataQuality() {
+    const levels = document.getElementById('quality-levels');
+    const status = document.getElementById('quality-status');
+    const results = document.getElementById('quality-results');
+    const focused = results.contains(document.activeElement) || document.activeElement === document.body
+        ? State.qualityFocus : null;
+    if (State.quality.error) {
+        levels.replaceChildren();
+        status.textContent = '';
+        results.innerHTML = `<div class="flights-empty-state" role="alert"><h3>Check unavailable</h3><p>${escapeHtml(State.quality.error)}</p><button type="button" class="btn btn-secondary" onclick="loadDataQuality()">Try again</button></div>`;
+        return;
+    }
+    const counts = Object.fromEntries(QUALITY_LEVELS.map(([level]) => [level, qualityRecords(level).length]));
+    // Open on the most serious level that has something to show.
+    const selected = State.qualityLevel || QUALITY_LEVELS.map(([level]) => level).find(level => counts[level]) || 'problem';
+    levels.innerHTML = QUALITY_LEVELS.map(([level, label, hint, icon]) => `
+        <button type="button" class="quality-level is-${counts[level] ? level : 'clear'}" data-quality-level="${level}" aria-pressed="${level === selected}" onclick="showQualityLevel('${level}')">
+            <i class="fa-solid ${counts[level] ? icon : 'fa-circle-check'}" aria-hidden="true"></i>
+            <b>${counts[level]}</b><span>${label}</span><small>${hint}</small>
+        </button>`).join('');
+    const checked = Object.entries(QUALITY_TYPES)
+        .map(([type, label]) => `${State.quality.checked[type] || 0} ${type === 'aircraft_models' ? 'aircraft' : label.toLowerCase()}`).join(', ');
+    status.textContent = `Checked ${checked}.`;
+
+    const records = qualityRecords(selected);
+    if (!records.length) {
+        const label = { problem: 'No problems found', missing: 'Nothing is missing', optional: 'No optional details left' }[selected];
+        results.innerHTML = `<div class="flights-empty-state"><span class="empty-state-icon"><i class="fa-solid fa-check" aria-hidden="true"></i></span><h3>${label}</h3><p>All your records passed this check.</p></div>`;
+        return;
+    }
+    results.innerHTML = Object.entries(QUALITY_TYPES).map(([type, label]) => {
+        const rows = records.filter(record => record.type === type);
+        if (!rows.length) return '';
+        return `<section class="quality-group"><h3>${label} <small>${rows.length}</small></h3>${rows.map(record => `
+            <button type="button" class="quality-row" data-quality-record="${type}-${Number(record.id)}" onclick="openQualityRecord('${type}', ${Number(record.id)})">
+                <span class="quality-record"><strong>${escapeHtml(record.title)}</strong><small>${escapeHtml(record.detail)}</small></span>
+                <span class="quality-issues">${record.issues.filter(item => item.level === selected).map(item => `<span>${escapeHtml(item.text)}</span>`).join('')}</span>
+                <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+            </button>`).join('')}</section>`;
+    }).join('');
+    if (focused) results.querySelector(`[data-quality-record="${focused}"]`)?.focus({ preventScroll: true });
+}
+
+function openQualityRecord(type, id) {
+    State.qualityFocus = `${type}-${id}`;
+    openEntityPanel(type, id);
+}
+
 function toggleFlightHealthFilter() {
+    if (document.getElementById('flight-health-filter').classList.contains('is-healthy')) return navigateTo('quality');
     State.flightHealthOnly = !State.flightHealthOnly;
     renderFlights();
 }
@@ -3096,7 +3189,7 @@ function renderFlights() {
         const completed = isProfileFlightCompleted(normalized, now);
         if (State.flightPage === 'upcoming' && completed) continue;
         if (State.flightPage === 'completed' && !completed) continue;
-        normalized.healthGaps = journeyMissingFields(normalized, () => completed);
+        normalized.healthGaps = flight.issues || [];
         normalized.departureTime = journeyDepartureOrder(normalized);
         normalized.completed = completed;
         data.push(normalized);
@@ -3216,16 +3309,16 @@ function renderFlights() {
             ? `<button class="airline-logo-link" title="Open Airline details" aria-label="Open Airline details: ${escapeHtml(f.airline_name || '-')}" onclick="event.stopPropagation(); openEntityPanel('airlines', ${Number(f.airline_id)})">${airlineLogo}</button>`
             : airlineLogo;
         const healthGaps = f.healthGaps;
-        const healthLabel = healthGaps.map(field => ({ date: 'date', flight_number: 'flight number', aircraft: 'aircraft', registration: 'registration', actual_times: 'actual times', distance: 'distance' })[field] || field).join(', ');
+        const healthLabel = healthGaps.map(item => item.text).join('. ');
         const healthWarning = healthGaps.length
-            ? `<span class="flight-health-warning" title="Missing: ${escapeHtml(healthLabel)}" aria-label="Needs attention: ${escapeHtml(healthLabel)}"><i class="fa-solid fa-triangle-exclamation"></i></span>`
+            ? `<span class="flight-health-warning" title="${escapeHtml(healthLabel)}" aria-label="Needs attention: ${escapeHtml(healthLabel)}"><i class="fa-solid fa-triangle-exclamation"></i></span>`
             : '';
         const codeshareNumbers = Array.isArray(f.flight_aliases)
             ? f.flight_aliases.filter(alias => alias.alias_type === 'codeshare').map(alias => alias.flight_number)
             : [];
 
         tr.className = `flight-row${healthGaps.length ? ' flight-row-needs-attention' : ''}`;
-        tr.title = healthGaps.length ? `Open flight details · Missing: ${healthLabel}` : 'Open flight details';
+        tr.title = healthGaps.length ? `Open flight details · ${healthLabel}` : 'Open flight details';
         const passInfo = [f.aircraft_model, f.seat_number && 'Seat ' + f.seat_number,
             codeshareNumbers.length && 'Codeshare ' + codeshareNumbers.join(', ')].filter(Boolean).join(' · ');
         const day = flightCardDay(String(f.std || f.date || ''));
@@ -3846,7 +3939,9 @@ async function openEditFlightModal(item) {
             throw new Error(`Save failed: ${res.error}`);
         }
         showToast('Flight updated.');
+        if (State.entityPanelCurrent?.type === 'flights' && State.entityPanelCurrent.entity.id === item.id) openEntityPanel('flights', item.id, false);
         if (State.currentView === 'datasets') loadDataset(State.currentDataset);
+        else if (State.currentView === 'quality') loadDataQuality();
         else loadFlights();
         return true;
     });

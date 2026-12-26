@@ -6,7 +6,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 const fixture = [
-    { id: 1, date: '2024-01-01', flight_number: 'TEST1', origin_code: 'AAA', dest_code: 'BBB', origin_airport_id: 1, dest_airport_id: 2, origin_city_id: 1, dest_city_id: 2, distance: 1000, distance_source: 'direct', duration_scheduled: 120, seat_type: 'Window', flight_class: 'Economy', std: '2024-01-01 10:00', origin: {lat: 40,lon: 10}, dest: {lat: 50,lon: 20} },
+    { id: 1, date: '2024-01-01', flight_number: 'TEST1', origin_code: 'AAA', dest_code: 'BBB', origin_airport_id: 1, dest_airport_id: 2, origin_city_id: 1, dest_city_id: 2, distance: 1000, distance_source: 'direct', duration_scheduled: 120, seat_type: 'Window', flight_class: 'Economy', std: '2024-01-01 10:00', issues: [{level:'missing',code:'aircraft',text:'No aircraft'}], origin: {lat: 40,lon: 10}, dest: {lat: 50,lon: 20} },
     { id: 2, date: '2099-01-01', flight_number: 'TEST2', distance: 9000, seat_number: '1A', origin: {}, dest: {} }
 ];
 (async () => {
@@ -21,10 +21,12 @@ const fixture = [
         let estimated = false;
         let weatherRequests = 0;
         let libraryFixture = false;
+        const checked = {flights:2,airports:2,cities:2,airlines:1,aircraft_models:3};
+        let quality = {checked,records:[]};
         const template = fs.readFileSync(path.join(root,'templates/index.html'),'utf8').replace(/{{ user\| tojson \| safe }}/, '{"id":1,"username":"UI Test"}').replace('{{ csrf_token() }}','test');
         await page.route('http://ui.test/**', async route => {
             const pathname = new URL(route.request().url()).pathname;
-            if (['/','/flights','/flights/upcoming','/flights/completed'].includes(pathname)) return route.fulfill({contentType:'text/html',body:template});
+            if (['/','/flights','/flights/upcoming','/flights/completed','/data-check'].includes(pathname)) return route.fulfill({contentType:'text/html',body:template});
             if (pathname.startsWith('/static/')) return route.fulfill({contentType:pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'image/png',body:fs.readFileSync(path.join(root,pathname))});
             let data = [];
             if (pathname === '/api/flights/1/track') data = estimated
@@ -44,6 +46,7 @@ const fixture = [
                 {id:2,manufacturer:'Airbus',model:'321',series:'200',name:'321-251'},
                 {id:3,manufacturer:'Boeing',model:'737',series:'800',name:'737-8AS'}
             ];
+            else if (pathname === '/api/data-quality') data = quality;
             else if (pathname === '/api/cities') data = [{id:1,name:'A',country:'China',country_code:'CN'},{id:2,name:'B',country:'UK',country_code:'GB'}];
             else if (pathname === '/api/entities/flights/1') data = {type:'flights',entity:{...fixture[0],airline_id:1,airline_name:'Test Air',
                 origin_icao:'TSTX',origin_name:'Long International Airport Name',registration:'N123AA',
@@ -76,7 +79,7 @@ const fixture = [
         assert.equal(await page.locator('.mobile-nav-item[data-mobile-view="flights"]').getAttribute('href'),'/flights');
         await page.locator('#settings-menu-button').click();
         assert.equal(await page.locator('#settings-menu-button').getAttribute('aria-expanded'),'true');
-        assert.equal(await page.locator('#settings-menu [role="menuitem"]:visible').count(),2);
+        assert.equal(await page.locator('#settings-menu [role="menuitem"]:visible').count(),3);
         assert.ok(await page.isHidden('#install-app'),'No install control on an insecure origin');
         assert.equal(await page.locator('#settings-menu').getByText('Library',{exact:true}).count(),0);
         assert.equal(await page.locator('[role="dialog"]:not(#entity-panel)').count(),0,'Account button must not open profile modal');
@@ -333,7 +336,7 @@ const fixture = [
             assert.equal(new URL(page.url()).pathname,'/flights/upcoming');
             assert.equal(await page.inputValue('#flight-sort-select'),'date:asc');
             assert.deepEqual(await page.locator('.flight-summary-number').allTextContents(),['TEST2']);
-            assert.ok(await page.isDisabled('#flight-health-filter'));
+            assert.equal(await page.locator('#flight-health-filter').getAttribute('title'),'Open Data check');
             await page.click('[data-flight-page="completed"]');
             assert.equal(new URL(page.url()).pathname,'/flights/completed');
             assert.equal(await page.inputValue('#flight-sort-select'),'date:desc');
@@ -411,6 +414,37 @@ const fixture = [
         assert.ok((await page.locator('#flights-table tbody .flight-row').textContent()).includes('TEST1'));
         await page.locator('#flight-health-filter').click();
         assert.equal(await page.locator('#flights-table tbody .flight-row').count(),2);
+        // Data check: levels, grouping, escaping, details and refresh after closing them.
+        quality = {checked,records:[
+            {type:'flights',id:1,title:'TEST1',detail:'2024-01-01 · AAA → BBB',issues:[{level:'problem',code:'x',text:'Wrong <b>order</b>'},{level:'optional',code:'seat',text:'No seat'}]},
+            {type:'airports',id:1,title:'Alpha Airport',detail:'AAA',issues:[{level:'problem',code:'y',text:'The timezone does not fit the coordinates'}]}]};
+        await page.click('#settings-menu-button');
+        await page.click('#settings-menu [data-route-view="quality"]');
+        await page.waitForSelector('.quality-row');
+        assert.equal(new URL(page.url()).pathname,'/data-check');
+        assert.deepEqual(await page.locator('.quality-level b').allTextContents(),['2','0','1']);
+        assert.equal(await page.locator('.quality-level[aria-pressed="true"]').getAttribute('data-quality-level'),'problem');
+        assert.deepEqual(await page.locator('.quality-group h3').allTextContents(),['Flights 1','Airports 1']);
+        assert.equal(await page.locator('.quality-issues b').count(),0);
+        assert.match(await page.innerText('#quality-status'),/2 flights, 2 airports, 2 cities, 1 airlines, 3 aircraft/);
+        for (const width of [1440,390,320]) {
+            await page.setViewportSize({width,height:844});
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Data check overflow at ${width}`);
+        }
+        await page.click('[data-quality-level="missing"]');
+        assert.match(await page.innerText('#quality-results'),/Nothing is missing/);
+        await page.click('[data-quality-level="problem"]');
+        await page.click('[data-quality-record="airports-1"]');
+        await page.waitForFunction(()=>State.entityPanelCurrent?.type==='airports');
+        quality = {checked,records:quality.records.slice(0,1)};
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(()=>document.querySelectorAll('.quality-row').length===1);
+        quality = {error:'Down <i>now</i>'};
+        await page.evaluate(()=>loadDataQuality());
+        assert.match(await page.innerText('#quality-results'),/Down <i>now<\/i>/);
+        quality = {checked,records:[]};
+        await page.click('#quality-results button');
+        await page.waitForFunction(()=>/No problems found/.test(document.querySelector('#quality-results').textContent));
         libraryFixture = true;
         await page.evaluate(()=>navigateTo('datasets'));
         await page.waitForFunction(()=>document.querySelectorAll('.library-overview-card').length===4);

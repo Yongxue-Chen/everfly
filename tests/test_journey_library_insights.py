@@ -95,7 +95,7 @@ class JourneyLibraryInsightsTest(unittest.TestCase):
 
     def test_airline_stats_have_five_categories_and_detailed_airline_fields(self):
         stats_section = self.app_source.split("def get_stats():", 1)[1].split("return jsonify(stats)", 1)[0]
-        detailed_section = self.app_source.split("def get_detailed_flights():", 1)[1].split("return jsonify(flights)", 1)[0]
+        detailed_section = self.app_source.split("def _detailed_flights(conn, uid):", 1)[1].split("return flight_tracks.newest_first(flights)", 1)[0]
         self.assertIn("airline_categories", stats_section)
         for label in ["SkyTeam", "Star Alliance", "Oneworld", "Low-cost", "Other"]:
             self.assertIn(label, stats_section)

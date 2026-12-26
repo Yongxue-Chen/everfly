@@ -35,8 +35,8 @@ class CompleteCloudPremiumUiTest(unittest.TestCase):
         self.assertIn('border-radius: 18px', self.css)
 
     def test_static_assets_use_ui_stage_version(self):
-        self.assertIn('/static/css/style.css?v=cards-2', self.template)
-        self.assertIn('/static/js/app.js?v=status-1', self.template)
+        self.assertIn('/static/css/style.css?v=check-1', self.template)
+        self.assertIn('/static/js/app.js?v=check-1', self.template)
         self.assertIn('/static/js/journey-stats.js?v=planned-1', self.template)
 
 if __name__ == "__main__":

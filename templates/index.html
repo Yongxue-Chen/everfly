@@ -29,7 +29,7 @@
         const CURRENT_USER = {{ user| tojson | safe }};
         const CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
-    <link rel="stylesheet" href="/static/css/style.css?v=cards-2">
+    <link rel="stylesheet" href="/static/css/style.css?v=check-1">
 </head>
 
 <body>
@@ -59,6 +59,9 @@
                     <button type="button" role="menuitem" onclick="openEditProfileModal(); setSettingsDropdown(false);">
                         <i class="fa-solid fa-user-edit"></i> Edit Profile
                     </button>
+                    <a href="/data-check" role="menuitem" data-route-view="quality">
+                        <i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Data check
+                    </a>
                     <button type="button" id="install-app" role="menuitem" hidden>
                         <i class="fa-solid fa-download" aria-hidden="true"></i> Install everfly
                     </button>
@@ -259,6 +262,18 @@
             </div>
         </section>
 
+        <!-- Data Check View -->
+        <section id="view-quality" class="view" style="display: none;">
+            <div class="container">
+                <div class="quality-header">
+                    <div><span class="journey-eyebrow">Your records</span><h2>Data check</h2><p class="view-subtitle">Contradictions and gaps in your flights and library.</p></div>
+                </div>
+                <div id="quality-levels" class="quality-levels" role="group" aria-label="Show"></div>
+                <p id="quality-status" class="quality-status" role="status" aria-live="polite">Checking your records…</p>
+                <div id="quality-results"></div>
+            </div>
+        </section>
+
     </main>
 
     <nav class="mobile-bottom-nav" aria-label="Mobile primary navigation">
@@ -291,7 +306,7 @@
     </aside>
 
     <script defer src="/static/js/journey-stats.js?v=planned-1"></script>
-    <script defer src="/static/js/app.js?v=status-1"></script>
+    <script defer src="/static/js/app.js?v=check-1"></script>
 </body>
 
 </html>

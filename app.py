@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from cryptography.fernet import Fernet
 import database
 import flight_integration
+import data_quality
 import flight_tracks
 import seat_reminders
 import sso
@@ -515,6 +516,7 @@ def logout():
 @app.route('/flights/upcoming')
 @app.route('/flights/completed')
 @app.route('/library')
+@app.route('/data-check')
 # Register the homepage first so url_for('index') uses it for login and SSO.
 @app.route('/')
 @login_required
@@ -3855,11 +3857,37 @@ def _journey_departure_utc(flight):
         return None
 
 
+def _quality_jobs(uid):
+    # Age comes from the database clock, which also wrote updated_at.
+    return query_db("""
+        SELECT flight_id, job_type, status, TIMESTAMPDIFF(MINUTE, updated_at, NOW()) AS idle_minutes
+        FROM flight_aeroapi_jobs WHERE user_id = ? AND status IN ('failed', 'manual_required', 'running')
+    """, (uid,)) or []
+
+
+@app.route('/api/data-quality', methods=['GET'])
+@login_required
+def get_data_quality():
+    uid = g.user['id']
+    airports, airlines, cities, models = (
+        query_db(f'SELECT * FROM {table} WHERE user_id = ? ORDER BY name', (uid,)) or []
+        for table in ('airports', 'airlines', 'cities', 'aircraft_models'))
+    return jsonify(data_quality.report(_detailed_flights(database.get_db(), uid), _quality_jobs(uid),
+                                       airports, airlines, cities, models, datetime.now(pytz.utc)))
+
+
 @app.route('/api/flights/detailed', methods=['GET'])
 @login_required
 def get_detailed_flights():
-    conn = database.get_db()
     uid = g.user['id']
+    flights = _detailed_flights(database.get_db(), uid)
+    found = data_quality.check_flights(flights, _quality_jobs(uid), datetime.now(pytz.utc))
+    for flight in flights:
+        flight['issues'] = [item for item in found.get(flight['id'], []) if item['level'] != 'optional']
+    return jsonify(flights)
+
+
+def _detailed_flights(conn, uid):
     cursor = conn.execute('''
         SELECT f.*,
                oa.iata_code as origin_code, oa.name as origin_name, oa.lat as origin_lat, oa.lon as origin_lon, oa.city_id as origin_city_id, oa.timezone as origin_timezone, oc.name as origin_city_name,
@@ -3915,7 +3943,7 @@ def get_detailed_flights():
         }
         flights.append(item)
 
-    return jsonify(flight_tracks.newest_first(flights))
+    return flight_tracks.newest_first(flights)
 
 def _run_ident_update(flight, f_num_clean, f_date, origin_tz_name, conn, uid, flight_id, force, refresh=False):
     """Precise update via /flights/{ident}. Only usable within AeroAPI's 2-day future window."""

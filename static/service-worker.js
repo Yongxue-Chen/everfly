@@ -1,5 +1,5 @@
 // Only handle navigation to app screens. Never store or replay account data or writes.
-const screens = new Set(['/', '/profile', '/flights', '/flights/upcoming', '/flights/completed', '/library', '/login']);
+const screens = new Set(['/', '/profile', '/flights', '/flights/upcoming', '/flights/completed', '/library', '/data-check', '/login']);
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', event => {
     const request = event.request;

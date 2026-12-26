@@ -23,7 +23,7 @@ class EntityDetailsTest(unittest.TestCase):
         self.assertIn("'Not found'", section)
 
     def test_detailed_flights_include_airline_identity_and_logos(self):
-        section = self.source.split("def get_detailed_flights():", 1)[1].split("def update_single_flight_from_aeroapi", 1)[0]
+        section = self.source.split("def _detailed_flights(conn, uid):", 1)[1].split("def update_single_flight_from_aeroapi", 1)[0]
         self.assertIn("al.iata_code as airline_iata_code", section)
         self.assertIn("al.icao_code as airline_icao_code", section)
         self.assertIn("al.logo_url as airline_logo_url", section)
