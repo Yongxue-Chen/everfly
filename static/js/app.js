@@ -766,6 +766,7 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
         durationText = hrs > 0 ? `${hrs}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`;
     }
     const distanceText = flightDistanceText(entity);
+    const [distanceKind, distanceHint] = flightDistanceKind(entity);
 
     // Seat & Cabin
     const seatInfo = [entity.seat_number, entity.seat_type, entity.flight_class].filter(Boolean).join(' · ');
@@ -831,7 +832,7 @@ function renderFlightDetailPanel(entity, stats = {}, related = {}) {
             <div class="ticket-footer">
                 <span>Local times</span>
                 ${durationText ? `<span><i class="fa-solid fa-clock" aria-hidden="true"></i> ${escapeHtml(durationText)}</span>` : ''}
-                ${distanceText ? `<span>${escapeHtml(distanceText)}</span>` : ''}
+                ${distanceText ? `<span title="${escapeHtml(distanceHint)}">${escapeHtml([distanceText, distanceKind].filter(Boolean).join(' '))}</span>` : ''}
             </div>
         </div>
         ${seatInfo || aircraftInfo ? `
@@ -903,10 +904,14 @@ function trackDescription(track) {
     if (track.source !== 'aeroapi') return 'Great-circle estimate only. No recorded positions.';
     const info = ['FlightAware', `${track.points.length} positions`];
     if (track.fetched_at) info.push('Saved ' + new Date(track.fetched_at).toLocaleString());
-    if (track.gaps.length) {
-        const longest = Math.max(...track.gaps.map(gap => gap.seconds));
+    const silent = track.gaps.filter(gap => !gap.jump);
+    if (silent.length) {
+        const longest = Math.max(...silent.map(gap => gap.seconds));
         info.push(`Dashed lines mark gaps over 5 min. Longest gap: ${Math.round(longest / 60)} min.`);
-    } else if (track.status === 'partial') info.push('Incomplete departure or arrival coverage.');
+    }
+    if (silent.length < track.gaps.length) info.push('Some positions jump too far to be real, so no flown distance is given.');
+    if (track.rejected) info.push(`${track.rejected} stray ${track.rejected === 1 ? 'position' : 'positions'} ignored.`);
+    if (!track.gaps.length && track.status === 'partial') info.push('Incomplete departure or arrival coverage.');
     return info.join(' · ');
 }
 
@@ -950,15 +955,16 @@ function formatTrackDuration(ms) {
 
 function trackMetricsMarkup(metrics) {
     if (!metrics) return '';
-    const km = value => value == null ? '—' : value.toLocaleString('en-US') + ' km';
+    const km = value => value == null ? '—' : Math.round(value).toLocaleString('en-US') + ' km';
     return `<div class="track-metrics">
         <div><span>Coverage</span><strong>${metrics.coverage_percent}%</strong></div>
-        <div><span>Sampled</span><strong>${km(metrics.sampled_km)}</strong></div>
+        <div><span>Flown</span><strong>${metrics.track_km != null && metrics.bridged_km ? '≈ ' : ''}${km(metrics.track_km ?? null)}</strong></div>
         <div><span>Direct</span><strong>${km(metrics.direct_km)}</strong></div>
     </div>
     <details class="track-method"><summary>How this is measured</summary>
         ${formatTrackDuration(metrics.covered_seconds * 1000)} covered between the first and last positions.
-        Gaps over 5 minutes are excluded from coverage and sampled distance.
+        ${km(metrics.sampled_km)} was measured from recorded positions.
+        ${metrics.bridged_km ? `The remaining ${km(metrics.bridged_km)} joins the missing parts in a straight line, so the real distance may be longer.` : ''}
         Direct distance follows the great circle between airports.
     </details>`;
 }
@@ -3052,6 +3058,21 @@ function flightDistanceText(flight) {
     return km ? `${Number(flight.distance) ? '' : '≈ '}${km.toLocaleString('en-US')} km` : '';
 }
 
+function flightDistanceKind(flight) {
+    return {
+        estimated: ['direct', 'Estimated: direct distance between the airports'],
+        direct: ['direct', 'Direct distance between the airports, not the path flown'],
+        route: ['route', 'Recorded or planned route distance, not the path flown']
+    }[flight.distance_source] || ['', ''];
+}
+
+function distanceSourceNote(flights) {
+    const count = kind => flights.filter(flight => flight.distance_source === kind).length;
+    const parts = [[count('direct'), 'direct'], [count('route'), 'route'], [count('estimated'), 'estimated direct']]
+        .filter(([n]) => n).map(([n, label]) => `${n} ${label}`);
+    return parts.length ? `Distance basis: ${parts.join(', ')}. Direct is airport to airport and route is the recorded or planned routing. Neither is the path flown.` : '';
+}
+
 function flightCardStatus(flight, now) {
     if (!flight.completed) return { kind: 'upcoming', text: departureReminder(flight, now) };
     const punctuality = flightPunctuality(flight);
@@ -4288,6 +4309,7 @@ function renderJourneyTrends(stats, scopedStats) {
                     <div class="donut-canvas-container"><canvas id="distanceBucketChart"></canvas></div>
                 </div>
             </div>
+            <p class="journey-chart-note" data-distance-basis>${escapeHtml(distanceSourceNote(State.journeyFlights || []))}</p>
             ${punctualitySummaryMarkup(scopedStats.quality?.on_time_performance)}
         </article>
         <article class="journey-chart-card journey-chart-wide">

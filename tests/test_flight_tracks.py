@@ -89,6 +89,47 @@ class FlightTrackTests(unittest.TestCase):
         self.assertAlmostEqual(metrics['sampled_km'], 71.8, delta=0.4)
         self.assertAlmostEqual(metrics['direct_km'], 143.4, delta=0.4)
 
+    def test_gaps_are_bridged_separately_from_measured_distance(self):
+        self.raw[2]['timestamp'] = '2024-05-01T15:30:00Z'
+        metrics = flight_tracks.recording(self.raw, self.flight)['metrics']
+        self.assertAlmostEqual(metrics['bridged_km'], 71.6, delta=0.4)
+        self.assertAlmostEqual(metrics['track_km'], metrics['sampled_km'] + metrics['bridged_km'], delta=0.2)
+
+    def test_missing_departure_is_bridged_from_the_airport(self):
+        track = flight_tracks.recording(self.raw, dict(self.flight, origin_lat=34.5))
+        self.assertEqual(track['status'], 'partial')
+        self.assertAlmostEqual(track['metrics']['bridged_km'], 55.6, delta=0.4)
+
+    def test_stray_position_is_ignored(self):
+        stray = dict(self.raw[0], lat=45, timestamp='2024-05-01T15:12:00Z')
+        clean, track = (flight_tracks.recording(raw, self.flight) for raw in (self.raw, self.raw + [stray]))
+        self.assertEqual((track['status'], track['rejected'], track['metrics']), ('recorded', 1, clean['metrics']))
+
+    def test_single_speed_glitch_is_blanked_but_real_changes_stay(self):
+        for spd, expected in ((700, None), (520, 963)):
+            with self.subTest(spd=spd):
+                track = flight_tracks.recording([self.raw[0], dict(self.raw[1], spd=spd), self.raw[2]], self.flight)
+                self.assertEqual(track['points'][1]['speed_kmh'], expected)
+                self.assertEqual(track['points'][0]['speed_kmh'], 896)
+
+    def test_unexplained_jump_gives_no_flown_distance(self):
+        moved = [dict(p, lat=p['lat'] + 6) for p in self.raw]
+        for i, point in enumerate(moved):
+            point['timestamp'] = f'2024-05-01T15:1{1+i}:00Z'
+        track = flight_tracks.recording(self.raw + moved, self.flight)
+        self.assertEqual(track['status'], 'partial')
+        self.assertTrue(any(gap.get('jump') for gap in track['gaps']))
+        self.assertIsNone(track['metrics']['track_km'])
+
+    def test_distance_source_never_claims_a_flown_path(self):
+        direct = flight_tracks.direct_km(self.flight)
+        for stored, expected in [(None, 'estimated'), (0, 'estimated'), (round(direct), 'direct'),
+                                 (round(direct * 1.01), 'direct'), (round(direct * 1.2), 'route'), (round(direct * .8), 'route')]:
+            with self.subTest(stored=stored):
+                self.assertEqual(flight_tracks.planned_figures(dict(self.flight, distance=stored))['distance_source'], expected)
+        self.assertIsNone(flight_tracks.planned_figures(dict(self.flight, dest_lat=None))['distance_source'])
+        self.assertEqual(flight_tracks.planned_figures(dict(self.flight, dest_lat=None, distance=900))['distance_source'], 'route')
+
     def test_entirely_missing_intervals_are_not_zero_distance(self):
         self.raw[1]['timestamp'] = '2024-05-01T15:25:00Z'
         self.raw[2]['timestamp'] = '2024-05-01T15:40:00Z'

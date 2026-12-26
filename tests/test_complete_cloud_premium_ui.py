@@ -36,7 +36,7 @@ class CompleteCloudPremiumUiTest(unittest.TestCase):
 
     def test_static_assets_use_ui_stage_version(self):
         self.assertIn('/static/css/style.css?v=cards-2', self.template)
-        self.assertIn('/static/js/app.js?v=planned-2', self.template)
+        self.assertIn('/static/js/app.js?v=sources-1', self.template)
         self.assertIn('/static/js/journey-stats.js?v=planned-1', self.template)
 
 if __name__ == "__main__":

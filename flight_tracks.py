@@ -6,6 +6,10 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 GAP_SECONDS = 300
+# No airliner covers ground this fast, even with a strong jet stream behind it.
+MAX_GROUND_KMH = 1300
+# A stored distance this close to the great circle carries no routing information.
+DIRECT_TOLERANCE = 0.015
 UTC = timezone.utc
 
 
@@ -113,14 +117,32 @@ def planned_figures(flight):
     Derived on every read, so an estimate can never block the recorded distance
     that arrives after landing.
     """
-    minutes = km = None
+    minutes = None
     if not flight.get('duration_scheduled'):
         minutes = next(iter(duration_options(flight, 'std', 'sta') or []), None)
-    if not flight.get('distance'):
-        origin, dest = airport(flight, 'origin'), airport(flight, 'dest')
-        if origin and dest:
-            km = round(distance_km(dict(lat=origin[0], lon=origin[1]), dest)) or None
-    return dict(duration_planned=minutes, distance_estimated=km)
+    direct = direct_km(flight)
+    estimate = round(direct) or None if direct is not None and not flight.get('distance') else None
+    return dict(duration_planned=minutes, distance_estimated=estimate,
+                distance_source=distance_source(flight, direct))
+
+
+def direct_km(flight):
+    origin, dest = airport(flight, 'origin'), airport(flight, 'dest')
+    return distance_km(dict(lat=origin[0], lon=origin[1]), dest) if origin and dest else None
+
+
+def distance_source(flight, direct):
+    """What the flight's distance describes. None of these is the path actually flown.
+
+    estimated: nothing stored, great circle shown instead. direct: the stored value is the
+    great circle. route: a longer (or, if mistyped, shorter) stored route distance.
+    """
+    stored = number(flight.get('distance'))
+    if not stored:
+        return 'estimated' if direct else None
+    if not direct:
+        return 'route'
+    return 'direct' if abs(stored - direct) <= max(5, direct * DIRECT_TOLERANCE) else 'route'
 
 
 def parse_time(value):
@@ -133,18 +155,58 @@ def parse_time(value):
     return None
 
 
+def impossible_hop(a, b):
+    """True when two fixes are too far apart for the time between them."""
+    km = distance_km(a[1], (b[1]['lat'], b[1]['lon']))
+    hours = abs((b[0] - a[0]).total_seconds()) / 3600
+    # Short hops are ignored: rounding of timestamps alone can look like a high speed.
+    return km > 10 and km > MAX_GROUND_KMH * hours
+
+
+def without_spikes(fixes):
+    """Drop single stray fixes: impossible to reach and to leave, while their neighbours agree."""
+    kept = []
+    for i, fix in enumerate(fixes):
+        following = fixes[i+1] if i + 1 < len(fixes) else None
+        if (kept and following and impossible_hop(kept[-1], fix) and impossible_hop(fix, following)
+                and not impossible_hop(kept[-1], following)):
+            continue
+        kept.append(fix)
+    return kept
+
+
+def without_speed_glitches(points):
+    """Blank single speed readings that leap away from two neighbours that agree."""
+    speeds = [point['speed_kmh'] for point in points]
+    cleaned = [dict(point) for point in points]
+    for i in range(1, len(points) - 1):
+        before, speed, after = speeds[i-1:i+2]
+        if None not in (before, speed, after) and abs(before - after) < 100 \
+                and min(abs(speed - before), abs(speed - after)) > 200:
+            cleaned[i]['speed_kmh'] = None
+    return cleaned
+
+
 def track_metrics(flight, times, points, gaps):
     """Measure sampled intervals only. Gate and taxi times aren't ground track fixes."""
     duration = (times[-1] - times[0]).total_seconds()
     missing = {gap['index'] for gap in gaps}
     covered = duration - sum(gap['seconds'] for gap in gaps)
-    sampled = sum(distance_km(points[i-1], (points[i]['lat'], points[i]['lon']))
-                  for i in range(1, len(points)) if i not in missing)
-    origin, dest = airport(flight, 'origin'), airport(flight, 'dest')
-    direct = distance_km(dict(lat=origin[0], lon=origin[1]), dest) if origin and dest else None
+    hops = [distance_km(points[i-1], (points[i]['lat'], points[i]['lon'])) for i in range(1, len(points))]
+    sampled = sum(km for i, km in enumerate(hops, 1) if i not in missing)
+    # The shortest path the aircraft can have taken where no positions were received.
+    bridged = sum(km for i, km in enumerate(hops, 1) if i in missing)
+    for point, side in [(points[0], 'origin'), (points[-1], 'dest')]:
+        coords = airport(flight, side)
+        end = distance_km(point, coords) if coords else 0
+        bridged += end if end > 25 else 0
+    unreliable = not covered or any(gap.get('jump') for gap in gaps)
+    direct = direct_km(flight)
     return dict(duration_seconds=duration, covered_seconds=covered,
                 coverage_percent=round(100 * covered / duration, 1),
                 sampled_km=round(sampled, 1) if covered else None,
+                bridged_km=round(bridged, 1),
+                track_km=None if unreliable else round(sampled + bridged, 1),
                 direct_km=round(direct, 1) if direct is not None else None)
 
 
@@ -167,8 +229,11 @@ def recording(raw, flight):
                            speed_kmh=round(spd * 1.852) if spd is not None else None)
     if len(samples) < 3:
         return None
-    times = sorted(samples)
-    points = [samples[t] for t in times]
+    fixes = without_spikes(sorted(samples.items()))
+    if len(fixes) < 3:
+        return None
+    times = [t for t, _ in fixes]
+    points = without_speed_glitches([point for _, point in fixes])
     start = local_time(flight, 'atd', 'origin') or local_time(flight, 'std', 'origin')
     day = local_time(flight, 'date', 'origin')
     if not day or not day - timedelta(hours=3) <= times[0] <= day + timedelta(hours=30):
@@ -188,13 +253,15 @@ def recording(raw, flight):
         seconds = (times[i] - times[i-1]).total_seconds()
         if seconds > GAP_SECONDS:
             gaps.append({'index': i, 'seconds': seconds})
+        elif impossible_hop(fixes[i-1], fixes[i]):
+            gaps.append({'index': i, 'seconds': seconds, 'jump': True})
     end = arrival(flight)
     if end and abs(end - times[-1]) > timedelta(minutes=45):
         partial = True
     if start and abs(start - times[0]) > timedelta(minutes=45):
         partial = True
     return dict(source='aeroapi', status='partial' if gaps or partial else 'recorded',
-                points=points, gaps=gaps, metrics=track_metrics(flight, times, points, gaps))
+                points=points, gaps=gaps, rejected=len(samples) - len(points), metrics=track_metrics(flight, times, points, gaps))
 
 
 def cached(flight):

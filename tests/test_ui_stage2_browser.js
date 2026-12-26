@@ -6,7 +6,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 const fixture = [
-    { id: 1, date: '2024-01-01', flight_number: 'TEST1', origin_code: 'AAA', dest_code: 'BBB', origin_airport_id: 1, dest_airport_id: 2, origin_city_id: 1, dest_city_id: 2, distance: 1000, duration_scheduled: 120, seat_type: 'Window', flight_class: 'Economy', std: '2024-01-01 10:00', origin: {lat: 40,lon: 10}, dest: {lat: 50,lon: 20} },
+    { id: 1, date: '2024-01-01', flight_number: 'TEST1', origin_code: 'AAA', dest_code: 'BBB', origin_airport_id: 1, dest_airport_id: 2, origin_city_id: 1, dest_city_id: 2, distance: 1000, distance_source: 'direct', duration_scheduled: 120, seat_type: 'Window', flight_class: 'Economy', std: '2024-01-01 10:00', origin: {lat: 40,lon: 10}, dest: {lat: 50,lon: 20} },
     { id: 2, date: '2099-01-01', flight_number: 'TEST2', distance: 9000, seat_number: '1A', origin: {}, dest: {} }
 ];
 (async () => {
@@ -29,7 +29,7 @@ const fixture = [
             let data = [];
             if (pathname === '/api/flights/1/track') data = estimated
                 ? {status:'estimated',refresh_reason:'history_required',source:'great_circle',gaps:[],points:[{lat:40,lon:10},{lat:50,lon:20}]}
-                : {status:'partial',can_refresh:true,metrics:{coverage_percent:9.1,covered_seconds:60,duration_seconds:660,sampled_km:171,direct_km:426},source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
+                : {status:'partial',can_refresh:true,metrics:{coverage_percent:9.1,covered_seconds:60,duration_seconds:660,sampled_km:171,bridged_km:255,track_km:426,direct_km:420},source:'aeroapi',gaps:[{index:2,seconds:600}],points:[
                     {lat:40,lon:179,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:00:00Z'},
                     {lat:40,lon:-179,altitude_m:1000,speed_kmh:400,timestamp:'2024-01-01T00:01:00Z'},
                     {lat:40,lon:-176,altitude_m:0,speed_kmh:0,timestamp:'2024-01-01T00:11:00Z'}
@@ -533,6 +533,7 @@ const fixture = [
         assert.equal(await viewer.locator('.track-plot').count(),2);
         assert.equal(await viewer.locator('.track-speed-select').inputValue(),'3600');
         assert.equal(await viewer.locator('.track-metrics strong').first().textContent(),'9.1%');
+        assert.equal(await viewer.locator('.track-metrics strong').nth(1).textContent(),'≈ 426 km');
         assert.equal(await viewer.locator('input[type=range]').inputValue(),'30000');
         await viewer.locator('[data-map-only]').click();
         assert.ok(await viewer.locator('.flight-track-controls').isHidden());

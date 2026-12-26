@@ -31,7 +31,7 @@ class PlannedFiguresTest(unittest.TestCase):
 
     def test_recorded_values_are_never_replaced(self):
         self.assertEqual(planned_figures(dict(self.flight, duration_scheduled=700, distance=8300)),
-                         dict(duration_planned=None, distance_estimated=None))
+                         dict(duration_planned=None, distance_estimated=None, distance_source='route'))
 
     def test_incomplete_or_impossible_data_gives_no_estimate(self):
         for change in [dict(sta=None), dict(origin_timezone=None), dict(sta='2027-01-01 06:30'), dict(sta='bad')]:
