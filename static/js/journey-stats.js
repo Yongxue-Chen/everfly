@@ -85,6 +85,7 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
     const stats = { totals: { flights: flights.length }, top: {}, breakdowns: { alliance: Object.create(null), manufacturer: Object.create(null) },
         records: {}, distributions: {}, quality: {} };
     stats.aircraftFamilies = aircraftRanking(flights, 'family');
+    stats.aircraftManufacturers = aircraftRanking(flights, 'manufacturer');
     const cityMap = new Map(cities.map(c => [String(c.id), c]));
     const rankings = {};
     const add = (kind, id, name, extra) => {
