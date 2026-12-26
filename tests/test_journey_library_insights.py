@@ -52,7 +52,8 @@ class JourneyLibraryInsightsTest(unittest.TestCase):
         section = self.js.split("function renderJourneyHighlights(stats)", 1)[1].split("function destroyJourneyChart", 1)[0]
         self.assertIn("label: 'Total distance'", section)
         self.assertIn("label: 'Total flight time'", section)
-        self.assertIn("label: 'On-time performance'", section)
+        self.assertIn("label: 'Countries & airports'", section)
+        self.assertNotIn("On-time performance", section)
         self.assertIn("recordLabel: 'Longest flight'", section)
         self.assertNotIn("label: 'Most repeated route'", section)
         self.assertIn("repeat(3, minmax(0, 1fr))", self.css)

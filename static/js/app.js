@@ -3926,6 +3926,17 @@ function openFlightListModal(title, flights) {
     });
 }
 
+function punctualitySummaryMarkup(otp) {
+    const detail = otp?.total_tracked
+        ? `${otp.on_time} on time · ${otp.delayed} delayed · average arrival delay ${otp.avg_arrival_delay} min`
+        : 'No actual arrival data';
+    return `<button type="button" class="punctuality-summary" onclick="showPunctualityFlights()">
+        <span>On-time performance<small>${escapeHtml(detail)}</small></span>
+        <strong>${otp?.total_tracked ? `${otp.on_time_rate}%` : '—'}</strong>
+        <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+    </button>`;
+}
+
 function arrivalDelayLabel(flight) {
     const minutes = Math.round(flightDelayMinutes(flight.ata, flight.sta));
     if (!minutes) return 'Arrived on schedule';
@@ -3976,8 +3987,7 @@ function renderJourneyHighlights(stats) {
     if (!container) return;
     const totals = stats.totals || {};
     const records = stats.records || {};
-    const quality = stats.quality || {};
-    const otp = quality.on_time_performance || { avg_departure_delay: 0, avg_arrival_delay: 0, on_time_rate: 100, total_tracked: 0 };
+    const topAirport = stats.top?.airports?.[0];
     const cards = [
         {
             icon: 'fa-route',
@@ -4004,12 +4014,12 @@ function renderJourneyHighlights(stats) {
                 : filterFlightsForInsight('all')
         },
         {
-            icon: 'fa-plane-arrival',
-            label: 'On-time performance',
-            value: otp.total_tracked ? `${otp.on_time_rate}%` : '—',
-            recordLabel: 'Tracked flights',
-            meta: otp.total_tracked ? `${otp.total_tracked} tracked · Dep ${otp.avg_departure_delay}m / Arr ${otp.avg_arrival_delay}m delay` : 'No actual arrival data',
-            open: showPunctualityFlights
+            icon: 'fa-earth-americas',
+            label: 'Countries & airports',
+            value: `${formatCompactNumber(totals.countries)} · ${formatCompactNumber(totals.airports)}`,
+            recordLabel: 'Top airport',
+            meta: topAirport ? `${topAirport.name} · ${formatCompactNumber(topAirport.count)} visits` : 'No airports yet',
+            open: () => showStatsModal('Countries & airports', stats.top.countries, stats, 'places')
         },
     ];
     container.innerHTML = '';
@@ -4195,6 +4205,7 @@ function renderJourneyTrends(stats, scopedStats) {
                     <div class="donut-canvas-container"><canvas id="distanceBucketChart"></canvas></div>
                 </div>
             </div>
+            ${punctualitySummaryMarkup(scopedStats.quality?.on_time_performance)}
         </article>
         <article class="journey-chart-card journey-chart-wide">
             <div class="stats-header">Yearly rhythm</div>
@@ -4691,11 +4702,14 @@ const showStatsModal = (title, data, categoryStats = null, categoryGroup = 'airp
             const filters = document.createElement('div');
             filters.className = 'stats-category-filters';
             filters.setAttribute('role', 'group');
-            filters.setAttribute('aria-label', categoryGroup === 'countries' ? 'Geographic category' : 'Airport category');
+            filters.setAttribute('aria-label', categoryGroup === 'airports' ? 'Airport category' : 'Geographic category');
             const summary = document.createElement('p');
             summary.className = 'stats-category-summary';
             summary.setAttribute('role', 'status');
-            const categories = categoryGroup === 'countries' ? [
+            const categories = categoryGroup === 'places' ? [
+                { key: 'countries', label: 'Countries' },
+                { key: 'airports', label: 'Airports' }
+            ] : categoryGroup === 'countries' ? [
                 { key: 'countries', label: 'Countries' },
                 { key: 'continents', label: 'Continents' }
             ] : [
@@ -4739,7 +4753,7 @@ function renderJourneyHero(flights) {
     if (count) count.textContent = `${flights.length.toLocaleString()} ${flights.length === 1 ? 'flight' : 'flights'}`;
     if (summary) summary.textContent = State.journeyStatus === 'completed'
         ? 'Missing durations use scheduled times.'
-        : 'Distance and time may include planned flights.';
+        : 'Key figures may include planned flights.';
 
 }
 

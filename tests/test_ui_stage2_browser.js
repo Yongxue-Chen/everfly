@@ -119,7 +119,7 @@ const fixture = [
         assert.equal(await page.locator('#journey-hero .journey-eyebrow').first().textContent(),'Flight overview');
         assert.equal(await page.locator('#journey-metrics').count(),0);
         assert.equal(await page.locator('#journey-hero .journey-overview-records #journey-highlights').count(),1);
-        assert.deepEqual(await page.locator('#journey-highlights .journey-highlight-card > div > span').allTextContents(),['Total distance','Total flight time','On-time performance']);
+        assert.deepEqual(await page.locator('#journey-highlights .journey-highlight-card > div > span').allTextContents(),['Total distance','Total flight time','Countries & airports']);
         assert.equal(await page.locator('#journey-highlights .journey-highlight-card').count(),3);
         assert.equal(await page.locator('#journey-highlights .journey-highlight-record').count(),3);
         await page.setViewportSize({width:1440,height:844});
@@ -183,6 +183,7 @@ const fixture = [
         assert.equal(await page.locator('#journey-trends [data-journey-profile-card]').count(),0);
         assert.equal(await page.locator('#journey-profile-insights [data-journey-profile-card]').count(),0);
         assert.equal(await page.locator('#journey-profile-insights .preference-donut-box').count(),1);
+        assert.equal(await page.locator('#journey-profile-insights .punctuality-summary').count(),1);
         await page.evaluate(()=>{
             State.cache.flights.forEach((f,i)=>Object.assign(f,{
                 manufacturer:'Airbus',aircraft_model_id:i+1,aircraft_base_model:i?'321':'319',
