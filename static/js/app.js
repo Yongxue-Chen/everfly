@@ -3888,11 +3888,9 @@ function filterFlightsForInsight(kind, value, scope = 'selected') {
         if (kind === 'aircraft') return flight.aircraft_model === value;
         if (kind === 'airport') return flight.origin_code === value || flight.dest_code === value;
         if (kind === 'locations') return Boolean(flight.origin_code || flight.dest_code);
-        if (kind === 'delayed') {
-            if (!flight.std || !flight.atd) return false;
-            const t1 = new Date(flight.std.replace(' ', 'T'));
-            const t2 = new Date(flight.atd.replace(' ', 'T'));
-            return t2 > t1;
+        if (kind === 'punctuality') {
+            const status = flightPunctuality(flight);
+            return value === 'all' ? status !== null : status === value;
         }
         if (kind === 'missing') {
             const missing = journeyMissingFields(flight, isProfileFlightCompleted);
@@ -3907,23 +3905,66 @@ function filterFlightsForInsight(kind, value, scope = 'selected') {
     });
 }
 
-function openFlightListModal(title, flights) {
+function flightListMarkup(flights, detail = flight => flight.aircraft_model || '') {
     const rows = [...(flights || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-    openModal(title, () => {
-        const container = document.createElement('div');
-        container.className = 'flight-list-modal';
-        if (!rows.length) {
-            container.innerHTML = '<p class="flight-list-empty">No matching flights.</p>';
-            return container;
-        }
-        container.innerHTML = rows.map(flight => `
+    if (!rows.length) return '<p class="flight-list-empty">No matching flights.</p>';
+    return rows.map(flight => `
             <button class="flight-list-row" onclick="openEntityPanel('flights', ${Number(flight.id)}); closeModal();">
                 <span><strong>${escapeHtml(flight.flight_number || '-')}</strong><small>${escapeHtml(flight.date || '')}</small></span>
                 <em>${escapeHtml(flight.origin_code || '-')} -> ${escapeHtml(flight.dest_code || '-')}</em>
-                <span><strong>${escapeHtml(flight.airline_name || 'Unknown airline')}</strong><small>${escapeHtml(flight.aircraft_model || '')}</small></span>
+                <span><strong>${escapeHtml(flight.airline_name || 'Unknown airline')}</strong><small>${escapeHtml(detail(flight))}</small></span>
             </button>
         `).join('');
+}
+
+function openFlightListModal(title, flights) {
+    openModal(title, () => {
+        const container = document.createElement('div');
+        container.className = 'flight-list-modal';
+        container.innerHTML = flightListMarkup(flights);
         return container;
+    });
+}
+
+function arrivalDelayLabel(flight) {
+    const minutes = Math.round(flightDelayMinutes(flight.ata, flight.sta));
+    if (!minutes) return 'Arrived on schedule';
+    return `Arrived ${Math.abs(minutes)} min ${minutes > 0 ? 'late' : 'early'}`;
+}
+
+function showPunctualityFlights() {
+    const groups = [['all', 'All'], ['onTime', 'On Time'], ['delayed', 'Delayed']]
+        .map(([key, label]) => ({ key, label, flights: filterFlightsForInsight('punctuality', key) }));
+    const untracked = filterFlightsForInsight('all').length - groups[0].flights.length;
+    openModal('On-time performance', () => {
+        const content = document.createElement('div');
+        content.className = 'punctuality-flights';
+        const tabs = document.createElement('div');
+        tabs.className = 'aircraft-switch';
+        tabs.setAttribute('role', 'group');
+        tabs.setAttribute('aria-label', 'Filter by arrival punctuality');
+        const note = document.createElement('p');
+        note.className = 'stats-category-summary';
+        note.textContent = `On time: arrived less than ${ON_TIME_LIMIT_MINUTES} minutes after schedule.`;
+        if (untracked) note.textContent += ` ${untracked} without arrival times not counted.`;
+        const list = document.createElement('div');
+        list.className = 'flight-list-modal';
+        const select = group => {
+            for (const tab of tabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.status === group.key));
+            list.innerHTML = flightListMarkup(group.flights, arrivalDelayLabel);
+            list.scrollTop = 0;
+        };
+        for (const group of groups) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.dataset.status = group.key;
+            tab.textContent = `${group.label} ${group.flights.length}`;
+            tab.onclick = () => select(group);
+            tabs.append(tab);
+        }
+        content.append(tabs, note, list);
+        select(groups[0]);
+        return content;
     });
 }
 window.openFlightListModal = openFlightListModal;
@@ -3968,7 +4009,7 @@ function renderJourneyHighlights(stats) {
             value: otp.total_tracked ? `${otp.on_time_rate}%` : '—',
             recordLabel: 'Tracked flights',
             meta: otp.total_tracked ? `${otp.total_tracked} tracked · Dep ${otp.avg_departure_delay}m / Arr ${otp.avg_arrival_delay}m delay` : 'No actual arrival data',
-            flights: () => filterFlightsForInsight('delayed')
+            open: showPunctualityFlights
         },
     ];
     container.innerHTML = '';
@@ -3976,7 +4017,7 @@ function renderJourneyHighlights(stats) {
         const el = document.createElement('button');
         el.type = 'button';
         el.className = 'journey-highlight-card';
-        el.onclick = () => openFlightListModal(card.label, card.flights());
+        el.onclick = card.open || (() => openFlightListModal(card.label, card.flights()));
         el.innerHTML = `
             <span class="journey-highlight-icon"><i class="fa-solid ${card.icon}" aria-hidden="true"></i></span>
             <div><span>${escapeHtml(card.label)}</span><strong>${escapeHtml(card.value)}</strong><small class="journey-highlight-record"><b>${escapeHtml(card.recordLabel)}</b>${escapeHtml(card.meta)}</small></div>

@@ -30,6 +30,19 @@ assert.equal(stats.records.longest_distance.id, 2);
 assert.equal(context.journeySeatType(flights[0]), 'Aisle');
 assert.equal(context.journeySeatType(flights[1]), 'Unknown', 'Do not infer placement from seat letters');
 assert.equal(JSON.stringify(flights), before);
+const arrival = (sta, ata) => ({ date: '2025-01-01', sta, ata });
+const punctual = [
+    arrival('2025-01-01 12:00', '2025-01-01 11:30'),
+    arrival('2025-01-01 12:00:00', '2025-01-01 12:14:59'),
+    arrival('2025-01-01 12:00', '2025-01-01 12:15'),
+    arrival('2025-01-01 23:50', '2025-01-02 00:20'),
+    // A late departure that still arrives on time is on time.
+    { ...arrival('2025-01-01 12:00', '2025-01-01 12:05'), std: '2025-01-01 10:00', atd: '2025-01-01 10:40' },
+    arrival('2025-01-01 12:00', null), arrival('2025-01-01 12:00', 'bad')
+];
+assert.equal(punctual.map(context.flightPunctuality).join(), 'onTime,onTime,delayed,delayed,onTime,,');
+const otp = context.aggregateJourneyStats(punctual, []).quality.on_time_performance;
+assert.deepEqual([otp.total_tracked, otp.on_time, otp.delayed, otp.on_time_rate], [5, 3, 2, 60]);
 const empty = context.aggregateJourneyStats([], []);
 assert.equal(empty.totals.flights, 0);
 assert.equal(empty.quality.on_time_performance.on_time_rate, null);

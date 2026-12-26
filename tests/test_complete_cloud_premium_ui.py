@@ -36,8 +36,8 @@ class CompleteCloudPremiumUiTest(unittest.TestCase):
 
     def test_static_assets_use_ui_stage_version(self):
         self.assertIn('/static/css/style.css?v=pwa-1', self.template)
-        self.assertIn('/static/js/app.js?v=jobs-1', self.template)
-        self.assertIn('/static/js/journey-stats.js?v=pwa-1', self.template)
+        self.assertIn('/static/js/app.js?v=otp-1', self.template)
+        self.assertIn('/static/js/journey-stats.js?v=otp-1', self.template)
 
 if __name__ == "__main__":
     unittest.main()

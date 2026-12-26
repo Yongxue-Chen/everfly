@@ -77,6 +77,24 @@ function aircraftRanking(flights, level) {
         .sort((a,b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
+// On time means arriving less than 15 minutes after schedule (the US BTS rule).
+const ON_TIME_LIMIT_MINUTES = 15;
+
+function flightDelayMinutes(actual, scheduled) {
+    if (!actual || !scheduled) return null;
+    // Compare local wall times in the same airport, independent of browser DST.
+    const parse = s => /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(s) ? Date.parse(s.replace(' ', 'T').replace(/Z$/, '') + 'Z') : NaN;
+    const result = (parse(actual) - parse(scheduled)) / 60000;
+    return Number.isFinite(result) ? result : null;
+}
+
+// The Journey card and its flight list must both classify through here.
+function flightPunctuality(flight) {
+    const delay = flightDelayMinutes(flight.ata, flight.sta);
+    if (delay === null) return null;
+    return delay < ON_TIME_LIMIT_MINUTES ? 'onTime' : 'delayed';
+}
+
 // Pure aggregation over the selected flights. Never mutate the source cache.
 function selectJourneyFlights(flights, year, status, isCompleted) {
     return flights.filter(f => (year === 'all' || String(f.date || '').startsWith(year)) &&
@@ -128,13 +146,7 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
     const buckets = { '<500 km': 0, '500-1,499 km': 0, '1,500-3,999 km': 0, '4,000-6,999 km': 0, '7,000+ km': 0, Unknown: 0 };
     const dayNight = { Day: 0, Night: 0, Unknown: 0 };
     const departures = [], arrivals = [];
-    const delay = (actual, scheduled) => {
-        if (!actual || !scheduled) return null;
-        // Compare local wall times in the same airport, independent of browser DST.
-        const parse = s => /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(s) ? Date.parse(s.replace(' ', 'T').replace(/Z$/, '') + 'Z') : NaN;
-        const result = (parse(actual) - parse(scheduled)) / 60000;
-        return Number.isFinite(result) ? result : null;
-    };
+    let onTime = 0;
     let distance = 0, duration = 0;
     for (const f of [...flights].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))) {
         const km = Number(f.distance) || 0, minutes = Number(f.duration_actual ?? f.duration_scheduled) || 0;
@@ -178,9 +190,10 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
             const key = `missing_${field}`;
             stats.quality[key] = (stats.quality[key] || 0) + 1;
         }
-        const dep = delay(f.atd, f.std), arr = delay(f.ata, f.sta);
+        const dep = flightDelayMinutes(f.atd, f.std), arr = flightDelayMinutes(f.ata, f.sta);
         if (dep !== null) departures.push(dep);
         if (arr !== null) arrivals.push(arr);
+        if (flightPunctuality(f) === 'onTime') onTime++;
     }
     for (const key of ['airports', 'airports_departure', 'airports_arrival', 'cities', 'countries', 'continents', 'airlines', 'aircraft', 'routes']) {
         stats.top[key] = [...(rankings[key]?.values() || [])].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
@@ -196,6 +209,6 @@ function aggregateJourneyStats(flights, cities, isCompleted = () => true) {
     stats.distributions.route_distance_buckets = Object.entries(buckets).map(([name, count]) => ({ name, count }));
     stats.distributions.day_night = Object.entries(dayNight).map(([name, count]) => ({ name, count }));
     const average = values => values.length ? Math.round(values.reduce((sum, n) => sum + Math.max(0, n), 0) / values.length * 10) / 10 : 0;
-    stats.quality.on_time_performance = { total_tracked: arrivals.length, on_time_rate: arrivals.length ? Math.round(arrivals.filter(n => n <= 15).length / arrivals.length * 1000) / 10 : null, avg_departure_delay: average(departures), avg_arrival_delay: average(arrivals) };
+    stats.quality.on_time_performance = { total_tracked: arrivals.length, on_time: onTime, delayed: arrivals.length - onTime, on_time_rate: arrivals.length ? Math.round(onTime / arrivals.length * 1000) / 10 : null, avg_departure_delay: average(departures), avg_arrival_delay: average(arrivals) };
     return stats;
 }

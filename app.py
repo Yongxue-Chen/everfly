@@ -3539,12 +3539,13 @@ def get_stats():
             diff = (ata_dt - sta_dt).total_seconds() / 60.0
             arr_delays.append(max(0.0, diff))
             total_with_arr_time += 1
-            if diff <= 15:
+            # Same rule as flightPunctuality() in journey-stats.js.
+            if diff < 15:
                 on_time_count += 1
     
     avg_dep_delay = round(sum(dep_delays) / len(dep_delays), 1) if dep_delays else 0.0
     avg_arr_delay = round(sum(arr_delays) / len(arr_delays), 1) if arr_delays else 0.0
-    on_time_rate = round((on_time_count / total_with_arr_time) * 100, 1) if total_with_arr_time else 100.0
+    on_time_rate = round((on_time_count / total_with_arr_time) * 100, 1) if total_with_arr_time else None
     
     stats['quality']['on_time_performance'] = {
         'avg_departure_delay': avg_dep_delay,
