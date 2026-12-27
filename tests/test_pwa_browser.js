@@ -5,14 +5,15 @@ const http = require('node:http');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const html = fs.readFileSync('templates/index.html', 'utf8')
     .replace('{{ user| tojson | safe }}', '{"id":1,"username":"Demo"}')
-    .replace('{{ csrf_token() }}', 'test')
-    .replace(/^.*(?:href|src)="https:.*$/gm, '');
+    .replace('{{ csrf_token() }}', 'test');
+const requests = [];
 const server = http.createServer((req, res) => {
     let pathname = new URL(req.url, 'http://localhost').pathname;
-    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Cache-Control','no-cache');
+    requests.push(req.url);
     if (pathname === '/service-worker.js') pathname = '/static/service-worker.js';
     if (/^\/static\/[\w./-]+$/.test(pathname) && !pathname.includes('..') && fs.existsSync('.'+pathname)) {
-        const types = {js:'text/javascript',css:'text/css',png:'image/png',webmanifest:'application/manifest+json'};
+        const types = {js:'text/javascript',css:'text/css',png:'image/png',woff2:'font/woff2',webmanifest:'application/manifest+json'};
         res.setHeader('Content-Type',types[pathname.split('.').pop()]);
         return res.end(fs.readFileSync('.'+pathname));
     }
@@ -36,6 +37,22 @@ const server = http.createServer((req, res) => {
         page.setDefaultTimeout(12000);
         await page.goto(origin+'/profile');
         await page.waitForFunction(()=>!!navigator.serviceWorker.controller && !!State.journeyFlights);
+        // A later start takes the libraries and app files from the phone, even when the server is slow to send them.
+        await page.reload();
+        await page.waitForFunction(()=>!!State.journeyFlights);
+        await page.evaluate(async()=>{
+            const cache = await caches.open('assets-1');
+            await cache.put('/static/js/app.js?v=old', new Response('old'));
+        });
+        requests.length = 0;
+        await page.reload();
+        await page.waitForFunction(()=>!!State.journeyFlights);
+        assert.deepEqual(requests.filter(url=>url.startsWith('/static/vendor/')),[]);
+        const sources = await page.evaluate(()=>performance.getEntriesByType('resource')
+            .filter(entry=>/\/static\/(vendor|js|css)\//.test(entry.name)).map(entry=>entry.workerStart>0));
+        assert.ok(sources.length>=8&&sources.every(Boolean));
+        await page.waitForFunction(async()=>(await (await caches.open('assets-1')).keys())
+            .filter(key=>key.url.includes('/js/app.js')).length===1);
         await page.click('#settings-menu-button');
         await page.evaluate(()=>window.dispatchEvent(Object.assign(new Event('beforeinstallprompt'),{
             prompt: async()=>{ window.promptCalled=true; }
@@ -65,7 +82,9 @@ const server = http.createServer((req, res) => {
         assert.ok(await page.isVisible('button'));
         assert.ok(!(await page.content()).includes('Demo'));
         if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({path:process.env.UI_SCREENSHOT_DIR+'/app-offline.png'});
-        assert.deepEqual(await page.evaluate(()=>caches.keys()),[]);
+        const stored = await page.evaluate(async()=>(await Promise.all((await caches.keys()).map(async name=>
+            (await (await caches.open(name)).keys()).map(key=>new URL(key.url).pathname)))).flat());
+        assert.ok(stored.every(name=>/^\/static\/(vendor|js|css)\//.test(name)),'Only app files are stored, never account data');
         for (const method of ['GET','POST']) {
             assert.equal(await page.evaluate(method=>fetch('/api/test',{method}).then(()=>true,()=>false),method),false);
         }

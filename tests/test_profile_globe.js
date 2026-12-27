@@ -10,7 +10,7 @@ const template = fs.readFileSync(path.join(root, 'templates/index.html'), 'utf8'
 assert.match(template, /id="flight-globe" hidden/);
 assert.match(template, /data-map-layer="globe"/);
 assert.doesNotMatch(template, /maplibre/, 'The globe library loads only when it is used');
-assert.match(source, /maplibre-gl@5\.6\.0/);
+assert.match(source, /vendor\/maplibre-gl-5\.6\.0/);
 assert.match(source, /projection: \{ type: 'globe' \}/);
 assert.match(source, /typeof maplibregl\.supported === 'function' && !maplibregl\.supported\(\)/);
 

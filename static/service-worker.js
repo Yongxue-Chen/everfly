@@ -1,10 +1,48 @@
-// Only handle navigation to app screens. Never store or replay account data or writes.
+// Handles app screens and the app's own files. Never store or replay account data or writes.
+const ASSETS = 'assets-1';
 const screens = new Set(['/', '/profile', '/flights', '/flights/upcoming', '/flights/completed', '/library', '/data-check', '/login']);
+self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
+// Files whose address names their version: libraries, and the app's own scripts and styles.
+function isVersionedAsset(url) {
+    return url.origin === self.location.origin && (url.pathname.startsWith('/static/vendor/')
+        || (/^\/static\/(js|css)\//.test(url.pathname) && url.searchParams.has('v')));
+}
+
+async function download(request, url) {
+    const response = await fetch(request);
+    if (response.status === 200) {
+        const copy = response.clone();
+        try {
+            const cache = await caches.open(ASSETS);
+            // A new version replaces the old one.
+            const old = (await cache.keys()).filter(key => {
+                const stored = new URL(key.url);
+                return stored.pathname === url.pathname && stored.search !== url.search;
+            });
+            await cache.put(request, copy);
+            await Promise.all(old.map(key => cache.delete(key)));
+        } catch (_) { /* Storage may be full or blocked. The page still gets its file. */ }
+    }
+    return response;
+}
+
+// Opens from the phone's copy at once. The app's own files are also refreshed for the next start.
+function answerAsset(event, url) {
+    const stored = caches.open(ASSETS).then(cache => cache.match(event.request)).catch(() => undefined);
+    const fresh = stored.then(copy => copy && url.pathname.startsWith('/static/vendor/')
+        ? copy.clone() : download(event.request, url));
+    event.waitUntil(fresh.catch(() => {}));
+    event.respondWith(stored.then(copy => copy || fresh));
+}
+
 self.addEventListener('fetch', event => {
     const request = event.request;
-    if (request.method !== 'GET' || request.mode !== 'navigate') return;
+    if (request.method !== 'GET') return;
     const url = new URL(request.url);
+    if (isVersionedAsset(url)) return answerAsset(event, url);
+    if (request.mode !== 'navigate') return;
     if (url.origin !== self.location.origin || !screens.has(url.pathname)) return;
     event.respondWith(fetch(request).catch(() => new Response(`<!doctype html>
 <html lang="en">

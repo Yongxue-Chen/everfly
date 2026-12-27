@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
         page.on('pageerror', error => errors.push(error.message));
         await page.setContent(`<main class="journey-shell"><section class="journey-trends-panel"><div class="journey-trends"><article class="journey-chart-card journey-chart-wide"><div class="preference-donut-box">${[0, 1, 2, 3].map(i => `<div class="donut-chart-wrapper"><span class="donut-chart-title">Distribution ${i + 1}</span><div class="donut-canvas-container"><canvas id="test-${i}"></canvas></div></div>`).join('')}</div></article></div></section></main>`);
         await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'static/css/style.css'), 'utf8') });
-        await page.addScriptTag({ url: 'https://cdn.jsdelivr.net/npm/chart.js' });
+        await page.addScriptTag({ path: 'static/vendor/chart.js-4.6.4/chart.umd.min.js' });
         const source = fs.readFileSync(path.join(root, 'static/js/app.js'), 'utf8');
         await page.evaluate(helper => {
             window.State = { journeyCharts: {} };

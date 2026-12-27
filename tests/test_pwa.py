@@ -17,7 +17,8 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn('javascript', response.mimetype)
             self.assertTrue(response.cache_control.no_cache)
-            self.assertNotIn(b'caches.open', response.data)
+            # The browser test checks that only app files are ever stored.
+            self.assertNotIn(b'/api/', response.data)
 
     def test_manifest_and_icons(self):
         client = app.test_client()

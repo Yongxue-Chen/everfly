@@ -1724,7 +1724,7 @@ let globeLibrary = null;
 
 // The globe library is large, so it is only fetched when the globe is first opened.
 function loadGlobeLibrary() {
-    const base = 'https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl';
+    const base = '/static/vendor/maplibre-gl-5.6.0/maplibre-gl';
     globeLibrary ||= new Promise((resolve, reject) => {
         const styles = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${base}.css` });
         const script = Object.assign(document.createElement('script'), { src: `${base}.js`, onload: resolve });

@@ -12,16 +12,16 @@
     <link rel="manifest" href="/static/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/static/images/app-180.png">
     <script defer src="/static/js/install.js?v=pwa-1"></script>
-    <!-- Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <!-- Libraries are served from here: a slow third-party host would leave the page blank. -->
+    <link rel="stylesheet" href="/static/vendor/roboto-51/roboto.css">
     <!-- Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/vendor/fontawesome-6.4.0/css/all.min.css">
     <link rel="icon" href="/static/images/logo.png">
     <!-- Map -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css" />
+    <script defer src="/static/vendor/leaflet-1.9.4/leaflet.js"></script>
     <!-- Chart.js -->
-    <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.6.4"></script>
+    <script defer src="/static/vendor/chart.js-4.6.4/chart.umd.min.js"></script>
 
     <script>
         const CURRENT_USER = {{ user| tojson | safe }};
@@ -304,7 +304,7 @@
     </aside>
 
     <script defer src="/static/js/journey-stats.js?v=planned-1"></script>
-    <script defer src="/static/js/app.js?v=forms-1"></script>
+    <script defer src="/static/js/app.js?v=local-1"></script>
 </body>
 
 </html>
