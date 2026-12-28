@@ -967,7 +967,7 @@ def _apply_internal_flight_seat(conn, user_id, flight_id, payload):
 @csrf.exempt
 @limiter.exempt
 def update_internal_flight(flight_id):
-    """Apply a confirmed change (new date and/or flight number) from another service.
+    """Apply a confirmed change (new date, flight number and/or airports) from another service.
 
     Schedule and actual times belonged to the old flight, so they are cleared and the
     AeroAPI jobs are rebuilt; a best-effort refill runs right away.
@@ -994,7 +994,18 @@ def update_internal_flight(flight_id):
         })
         if error:
             return jsonify({'ok': False, 'error': error}), 400
-        if payload['flight_number'] == before['flight_number'] and payload['date'] == before['date']:
+        # AeroAPI only fills empty airports, so a rebooking to another airport has to say so.
+        moved_airports = {}
+        for key, column in (('origin', 'origin_airport_id'), ('destination', 'dest_airport_id')):
+            code = data.get(key)
+            if code is None:
+                continue
+            code = code.strip().upper() if isinstance(code, str) else ''
+            if not re.fullmatch(r'[A-Z]{3}', code):
+                return jsonify({'ok': False, 'error': key + ' must be a three-letter IATA airport code'}), 400
+            if before.get(key) and before[key] != code:
+                moved_airports[column] = code
+        if payload['flight_number'] == before['flight_number'] and payload['date'] == before['date'] and not moved_airports:
             terminal_changed = flight_integration.apply_source_terminals(
                 conn, user_id, flight_id, payload.get('origin_terminal'), payload.get('dest_terminal'))
             seat_changed = _apply_internal_flight_seat(conn, user_id, flight_id, payload)
@@ -1011,6 +1022,11 @@ def update_internal_flight(flight_id):
                WHERE id = ? AND user_id = ?""",
             (payload['date'], payload['flight_number'], flight_id, user_id),
         )
+        for column, code in moved_airports.items():
+            # An unknown airport is left empty for AeroAPI to fill rather than kept wrong.
+            airport_id = _run_as_user(user_id, lambda code=code: get_or_create_airport(None, code, conn))
+            conn.execute(f"UPDATE flights SET {column} = ?, distance = NULL WHERE id = ? AND user_id = ?",
+                         (airport_id, flight_id, user_id))
         flight_integration.apply_source_terminals(conn, user_id, flight_id, payload.get('origin_terminal'), payload.get('dest_terminal'))
         conn.execute("DELETE FROM flight_aeroapi_jobs WHERE flight_id = ? AND user_id = ?", (flight_id, user_id))
         _apply_internal_flight_seat(conn, user_id, flight_id, payload)

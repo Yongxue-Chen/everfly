@@ -256,6 +256,33 @@ class InternalIntegrationApiTest(unittest.TestCase):
         self.assertTrue(moved['changed'])
         self.assertEqual(row(), ('T3', None), 'terminals of the old flight are cleared')
 
+    def test_patch_moves_the_flight_to_the_rebooked_airport(self):
+        self.db.execute("INSERT INTO airports VALUES (3, 7, 'Munich', 'MUC', 'Europe/Berlin', NULL), (4, 8, 'Munich', 'MUC', 'Europe/Berlin', NULL)")
+        fid = add_flight(self.db, distance=500, dest_terminal='T1')
+        url = f'/api/internal/flights/{fid}'
+        body = {'flightNumber': 'LH1857', 'destination': 'muc', 'destinationTerminal': 'T2'}
+        moved = self.client.patch(url, json=body, headers=self.auth).get_json()
+        flight = moved['flight']
+        self.assertEqual((moved['changed'], flight['flight_number'], flight['origin'], flight['destination'], flight['dest_terminal']),
+                         (True, 'LH1857', 'MXP', 'MUC', 'T2'))
+        self.assertEqual(self.db.execute("SELECT dest_airport_id, distance FROM flights WHERE id = ?", (fid,)).fetchone(), (3, None))
+        self.assertEqual(self.db.execute("SELECT terminals FROM airports WHERE id = 2").fetchone()[0], None, 'the old airport gets no new terminal')
+        changed = [e for e in self.client.get('/api/internal/flight-events', headers=self.auth).get_json()['events'] if e['type'] == 'changed']
+        self.assertEqual(changed[0]['changes']['destination'], ['FRA', 'MUC'])
+        self.assertFalse(self.client.patch(url, json=body, headers=self.auth).get_json()['changed'], 'a retry changes nothing')
+        self.assertEqual(self.refills, [fid])
+        # Same number and day, other airport: the old times no longer hold either.
+        self.db.execute("UPDATE flights SET std = '2099-12-20 14:40:00' WHERE id = ?", (fid,))
+        back = self.client.patch(url, json={'destination': 'FRA'}, headers=self.auth).get_json()['flight']
+        self.assertEqual((back['destination'], back['std']), ('FRA', None))
+        for bad in ('Munich', '', 5):
+            self.assertEqual(self.client.patch(url, json={'destination': bad}, headers=self.auth).status_code, 400)
+
+    def test_patch_leaves_an_unresolvable_airport_for_aeroapi(self):
+        fid = add_flight(self.db)
+        flight = self.client.patch(f'/api/internal/flights/{fid}', json={'flightNumber': 'LH1', 'destination': 'QQQ'}, headers=self.auth).get_json()['flight']
+        self.assertEqual((flight['origin'], flight['destination']), ('MXP', None))
+
     def test_seat_sync_is_idempotent_and_preserves_a_different_seat(self):
         fid = self.create(seatNumber='48h').get_json()['flight']['id']
         url = f'/api/internal/flights/{fid}'
