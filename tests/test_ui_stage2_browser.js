@@ -470,6 +470,34 @@ const fixture = [
         assert.deepEqual(saved,{date:'2024-01-05',std:'2024-01-03T09:00'});
         await page.waitForFunction(()=>!modalStack.length&&!history.state?.overlay);
         await page.evaluate(()=>document.querySelectorAll('.app-toast').forEach(toast=>toast.remove()));
+        // The Journey map opens in full screen and returns to its place, on Back as well.
+        await page.setViewportSize({width:390,height:844});
+        await page.evaluate(()=>navigateTo('profile'));
+        await page.click('[data-journey-tab="overview"]');
+        await page.waitForSelector('.map-expand');
+        const mapSize = () => page.evaluate(()=>{const b=document.getElementById('flight-map').getBoundingClientRect();return [b.width,b.height];});
+        const small = await mapSize();
+        for (const leave of ['button','back','escape']) {
+            await page.click('.map-expand');
+            const [width,height] = await mapSize();
+            assert.ok(width===390&&height>740,`Map fills the screen: ${width}x${height}`);
+            await page.waitForFunction(()=>State.map.getSize().y>740&&history.state?.overlay);
+            await page.click('.map-viewer [data-map-layer="satellite"]');
+            assert.equal(await page.evaluate(()=>State.profileMapType),'satellite');
+            await page.evaluate(()=>showToast('Seen in full screen'));
+            assert.ok(await page.locator('.map-viewer .app-toast').isVisible());
+            await page.click('.map-viewer [data-map-layer="map"]');
+            await page.setViewportSize({width:844,height:390});
+            await page.waitForFunction(()=>State.map.getSize().x===844&&State.map.getSize().y<350);
+            await page.setViewportSize({width:390,height:844});
+            if (leave==='button') await page.click('.map-viewer [data-close]');
+            else if (leave==='back') await page.goBack();
+            else await page.keyboard.press('Escape');
+            await page.waitForFunction(()=>!document.querySelector('.map-viewer')&&!history.state?.overlay&&!removingOverlayStep);
+            assert.deepEqual(await mapSize(),small);
+            assert.ok(await page.isVisible('.journey-map-panel .route-status-legend'));
+            assert.equal(await page.evaluate(()=>location.pathname+' '+document.activeElement.className),'/profile track-expand map-expand');
+        }
         // Data check: levels, grouping, escaping, details and refresh after closing them.
         quality = {checked,records:[
             {type:'flights',id:1,title:'TEST1',detail:'2024-01-01 · AAA → BBB',issues:[{level:'problem',code:'x',text:'Wrong <b>order</b>'},{level:'optional',code:'seat',text:'No seat'}]},
@@ -666,7 +694,7 @@ const fixture = [
         assert.ok(await page.isVisible('#flight-map'));
         assert.ok((await page.textContent('.track-focus-heading')).includes('TEST1'));
         assert.ok(await page.evaluate(()=>State.map.getBounds().getEast()-State.map.getBounds().getWest()<60));
-        await page.click('.track-focused .track-expand');
+        await page.click('.track-focused .track-expand:visible');
         await viewer.locator('[data-close]').click();
         await page.click('.track-focused [data-play]');
         await page.click('.track-focus-heading button');

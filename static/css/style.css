@@ -3923,3 +3923,15 @@ body:has(.track-viewer[open]) { overflow: hidden; }
     .quality-issues { grid-row: 2; }
     .quality-row > i { grid-row: 1 / 3; grid-column: 2; }
 }
+
+/* Journey map in full screen. The bottom left corner is free of zoom, style and attribution controls. */
+.map-expand { top: auto; right: auto; bottom: 10px; left: 10px; }
+.track-focused .map-expand, .map-viewer .map-expand { display: none; }
+.map-viewer .map-container { height: 100%; min-height: 0; max-width: none; margin: 0; border-radius: 0; box-shadow: none; }
+.map-viewer .route-status-legend { margin: 4px 0 0; gap: 4px 12px; }
+.map-viewer .route-status-legend span { gap: 6px; }
+.map-viewer .route-status-legend i:not(.route-status-airport) { width: 18px; }
+/* A tall screen shows more than the world map covers; continue the sea instead of grey. */
+.map-viewer #flight-map { background: #aad3df; }
+.map-viewer:has([data-map-layer="satellite"][aria-pressed="true"]) #flight-map { background: #0b1d33; }
+.map-viewer .route-status-legend small { display: none; }

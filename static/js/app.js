@@ -258,8 +258,10 @@ function showToast(message, type = 'success') {
         region.className = 'toast-region';
         region.setAttribute('aria-live', 'polite');
         region.setAttribute('aria-atomic', 'false');
-        document.body.appendChild(region);
     }
+    // A full screen map covers everything outside it.
+    const host = document.querySelector('dialog[open]') || document.body;
+    if (region.parentElement !== host) host.append(region);
     const toast = document.createElement('div');
     toast.className = `app-toast app-toast-${type}`;
     toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
@@ -1064,6 +1066,7 @@ function bindTrackViewer(map, controls, track, entity, bounds) {
         const observer = new ResizeObserver(fit);
         observer.observe(stage);
         fit();
+        syncOverlayHistory();
         const toggle = dialog.querySelector('[data-map-only]');
         if (toggle) toggle.onclick = () => {
             controls.hidden = !controls.hidden;
@@ -1081,6 +1084,7 @@ function bindTrackViewer(map, controls, track, entity, bounds) {
             close = null;
             fit();
             expand.focus({preventScroll:true});
+            syncOverlayHistory();
         };
         dialog.querySelector('[data-close]').onclick = close;
         dialog.oncancel = event => { event.preventDefault(); close(); };
@@ -1567,7 +1571,8 @@ function getViewFromPath() {
 let removingOverlayStep = false;
 
 function overlayIsOpen() {
-    return modalStack.length > 0 || document.getElementById('entity-panel')?.hidden === false;
+    return modalStack.length > 0 || document.getElementById('entity-panel')?.hidden === false
+        || Boolean(document.querySelector('.track-viewer[open]'));
 }
 
 function syncOverlayHistory() {
@@ -1620,6 +1625,42 @@ function initMap() {
         setMapLayer('map');
         bindProfileMapResizeObserver();
     }
+}
+
+// The mounted map moves into the top layer, so its style, routes and globe carry over.
+// The container's resize observer fits the routes again on entering, rotating and leaving.
+function openFullScreenMap() {
+    const map = document.querySelector('.journey-map-panel .map-container');
+    const legend = document.querySelector('.journey-map-panel .route-status-legend');
+    if (!map || !legend) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'track-viewer map-viewer';
+    dialog.setAttribute('aria-label', 'Your flight map');
+    dialog.innerHTML = `
+        <header>
+            <div><strong>Your flight map</strong></div>
+            <button type="button" data-close aria-label="Exit full screen" autofocus><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </header>
+        <div class="track-stage"></div>`;
+    const mapSlot = document.createComment('flight map');
+    const legendSlot = document.createComment('route legend');
+    map.replaceWith(mapSlot);
+    legend.replaceWith(legendSlot);
+    dialog.querySelector('header > div').append(legend);
+    dialog.querySelector('.track-stage').append(map);
+    document.body.append(dialog);
+    dialog.showModal();
+    syncOverlayHistory();
+    const close = () => {
+        mapSlot.replaceWith(map);
+        legendSlot.replaceWith(legend);
+        dialog.close();
+        dialog.remove();
+        map.querySelector('.map-expand').focus({ preventScroll: true });
+        syncOverlayHistory();
+    };
+    dialog.querySelector('[data-close]').onclick = close;
+    dialog.oncancel = event => { event.preventDefault(); close(); };
 }
 
 function getProfileMapPalette(type = State.profileMapType) {

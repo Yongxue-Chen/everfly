@@ -27,7 +27,7 @@
         const CURRENT_USER = {{ user| tojson | safe }};
         const CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
-    <link rel="stylesheet" href="/static/css/style.css?v=check-1">
+    <link rel="stylesheet" href="/static/css/style.css?v=fullmap-1">
 </head>
 
 <body>
@@ -135,6 +135,7 @@
                             <button type="button" data-map-layer="satellite" aria-pressed="false" onclick="setMapLayer('satellite')">Satellite</button>
                             <button type="button" data-map-layer="globe" aria-pressed="false" onclick="setMapLayer('globe')">Globe</button>
                         </div>
+                        <button type="button" class="track-expand map-expand" aria-label="Full screen map" onclick="openFullScreenMap()"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
                     </div>
                 </section>
                 <section id="journey-recent" class="journey-recent" data-journey-view="overview" aria-label="Recent flights"></section>
@@ -304,7 +305,7 @@
     </aside>
 
     <script defer src="/static/js/journey-stats.js?v=planned-1"></script>
-    <script defer src="/static/js/app.js?v=local-1"></script>
+    <script defer src="/static/js/app.js?v=fullmap-1"></script>
 </body>
 
 </html>
